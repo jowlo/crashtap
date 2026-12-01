@@ -37,6 +37,38 @@ const fakeProfile = {
   ],
 };
 
+test("emergency services heading appears inside contacts, before phone numbers", () => {
+  const html = emergencyPage(fakeProfile, "example");
+  const notice =
+    '<h3 class="emergency-notice">In an emergency, call your local emergency services first.</h3>';
+  const contacts = html.match(
+    /<section class="info-card"><header class="card-header"><h2>Emergency contacts<\/h2>[\s\S]*?<\/section>/,
+  )?.[0];
+  assert.ok(contacts);
+  assert.ok(contacts.includes(notice));
+  assert.ok(
+    contacts.indexOf(notice) < contacts.indexOf('<article class="contact">'),
+  );
+  assert.ok(html.indexOf("<h1>") < html.indexOf(notice));
+  assert.equal((html.match(/class="emergency-notice"/g) ?? []).length, 1);
+  assert.deepEqual(
+    [...html.matchAll(/href="tel:([^"]+)"/g)].map((match) => match[1]),
+    ["+447700900001", "+447700900002"],
+  );
+  assert.ok(!/<script\b/.test(html));
+});
+
+test("emergency services heading stays visible without emergency contacts", () => {
+  const html = emergencyPage({ ...fakeProfile, contacts: [] }, "example");
+  const notice =
+    '<h2 class="emergency-notice">In an emergency, call your local emergency services first.</h2>';
+  assert.ok(html.includes(notice));
+  assert.ok(html.indexOf("<h1>") < html.indexOf(notice));
+  assert.ok(html.indexOf(notice) < html.indexOf("<h2>Allergies</h2>"));
+  assert.equal((html.match(/class="emergency-notice"/g) ?? []).length, 1);
+  assert.ok(!html.includes("<h2>Emergency contacts</h2>"));
+});
+
 async function workspace() {
   const directory = await mkdtemp(join(tmpdir(), "crashtap-site-"));
   for (const path of [
