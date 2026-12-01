@@ -195,7 +195,7 @@ test(
       assert.equal((html.match(/<img\b/g) ?? []).length, 1);
       assert.match(
         html,
-        /<header class="site-header">\s*<img[^>]+src="\/assets\/emergency-nfc\.svg"[^>]+alt="Star of Life and NFC contactless symbol"/,
+        /<header class="site-header">\s*<a href="\/" aria-label="CrashTap home"><img[^>]+src="\/assets\/emergency-nfc\.svg"[^>]+alt="Star of Life and NFC contactless symbol"[^>]*><\/a>/,
       );
       assert.equal((html.match(/href="tel:/g) ?? []).length, 2);
       assert.ok(html.includes('href="tel:+447700900001"'));

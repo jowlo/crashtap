@@ -443,6 +443,24 @@ footer {
 footer p + p {
   margin-top: 0.75rem;
 }
+.landing-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.repository-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+  color: var(--muted);
+}
+.repository-link:hover {
+  color: var(--foreground);
+}
 fieldset {
   border: 0;
   margin: 0;

@@ -33,9 +33,30 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
   );
   const html = await response.text();
   assert.ok(html.includes('class="landing-page"'));
+  assert.match(
+    html,
+    /<header class="site-header">\s*<a href="\/" aria-label="CrashTap home"><img class="brand-icon"[^>]*><\/a>/,
+  );
   assert.ok(html.includes('<section id="faq"'));
   assert.match(html, /<details><summary>[^<]+<\/summary><p>/);
   assert.ok(!/<script\b|<form\b/.test(html));
+  const footer = html.match(
+    /<footer class="landing-footer">([\s\S]*?)<\/footer>/,
+  )[1];
+  const repositoryLink = footer.match(
+    /<a class="repository-link"([^>]*)>([\s\S]*?)<\/a>/,
+  );
+  assert.ok(repositoryLink);
+  assert.ok(
+    repositoryLink[1].includes('href="https://github.com/jowlo/crashtap"'),
+  );
+  assert.ok(repositoryLink[1].includes('aria-label="CrashTap on GitHub"'));
+  assert.ok(repositoryLink[1].includes('rel="noreferrer"'));
+  assert.match(
+    repositoryLink[2],
+    /<svg\b[^>]*fill="currentColor"[^>]*aria-hidden="true"/,
+  );
+  assert.equal(repositoryLink[2].replace(/<[^>]*>/g, "").trim(), "");
   assert.ok(!html.includes(token));
   for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
     assert.ok(html.includes(`id="${id}"`), `Missing section for #${id}.`);
@@ -355,6 +376,7 @@ test("emergency cards have heading bars and decorative phone icons only for supp
     );
     assert.ok(!/<div class="card-body"><p[^>]*>Tap a number/.test(html));
     assert.ok(!/<script\b/.test(html));
+    assert.ok(!html.includes("https://github.com/jowlo/crashtap"));
   }
 });
 
