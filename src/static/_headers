@@ -1,0 +1,17 @@
+/*
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Permissions-Policy: geolocation=(), camera=(), microphone=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Cache-Control: private, max-age=600
+
+/assets/style.css
+  ! Cache-Control
+  Cache-Control: private, no-cache
+
+/assets/manage-tag.js
+  ! Cache-Control
+  Cache-Control: private, no-cache

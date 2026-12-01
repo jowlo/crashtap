@@ -1,0 +1,37 @@
+---
+layout: base.njk
+pagination:
+  data: riders
+  size: 1
+  alias: r
+permalink: "/r/{{ r.token }}.html"
+eleventyExcludeFromCollections: true
+---
+<section aria-labelledby="rider-name" class="identity">
+  <h1 id="rider-name">{{ r.name }}</h1>
+  <p>Born <strong>{{ r.birthYear }}</strong></p>
+  <p>Blood type <strong>{{ r.bloodType }}</strong> <span class="note">(self-reported)</span></p>
+</section>
+<section aria-labelledby="allergies" class="allergies">
+  <h2 id="allergies">Allergies</h2>
+  <ul>{% for item in r.allergies %}<li>{{ item }}</li>{% endfor %}</ul>
+</section>
+<section aria-labelledby="medications">
+  <h2 id="medications">Medications</h2>
+  <ul>{% for item in r.medications %}<li>{{ item }}</li>{% endfor %}</ul>
+</section>
+<section aria-labelledby="conditions">
+  <h2 id="conditions">Medical conditions</h2>
+  <ul>{% for item in r.conditions %}<li>{{ item }}</li>{% endfor %}</ul>
+</section>
+<section aria-labelledby="contacts">
+  <h2 id="contacts">Emergency contacts</h2>
+  <p>Tap a number to call.</p>
+  {% for contact in r.contacts %}
+  <article class="contact">
+    <h3>{{ contact.name }}</h3>
+    <p>{{ contact.relationship }}</p>
+    <a class="phone" href="tel:{{ contact.phone | phoneUri }}">{{ contact.phone }}</a>
+  </article>
+  {% endfor %}
+</section>

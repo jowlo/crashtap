@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import jsQR from "jsqr";
+
+const qrSource = await readFile(
+  new URL("../node_modules/qrcode-generator/dist/qrcode.js", import.meta.url),
+  "utf8",
+);
+const source = await readFile(
+  new URL("../src/static/assets/write-tag.js", import.meta.url),
+  "utf8",
+);
+const token = "AbCdEfGhIjKlMnOpQrStUw";
+const riderUrl = `https://ice.example.com/r/${token}`;
+
+function writer({
+  Reader,
+  path = `/w/${token}`,
+  origin = "https://ice.example.com",
+  secure = true,
+  qrAvailable = true,
+} = {}) {
+  const elements = new Map();
+  for (const id of [
+    "write-tag",
+    "cancel-write",
+    "confirm-write",
+    "write-status",
+    "rider-link",
+    "tag-url",
+    "phone-handoff",
+    "writer-qr",
+    "writer-phone-link",
+    "writer-qr-status",
+  ]) {
+    elements.set(id, {
+      disabled: ["write-tag", "confirm-write"].includes(id),
+      hidden: ["cancel-write", "rider-link", "phone-handoff"].includes(id),
+      checked: false,
+      textContent: "",
+      innerHTML: "",
+      listeners: {},
+      addEventListener(event, handler) {
+        this.listeners[event] = handler;
+      },
+    });
+  }
+  let onTimeout;
+  const errors = [];
+  runInNewContext(qrAvailable ? `${qrSource}\n${source}` : source, {
+    document: { getElementById: (id) => elements.get(id) },
+    window: {
+      location: {
+        origin,
+        hostname: new URL(origin).hostname,
+        pathname: path,
+        search: "?unused-query=1",
+        hash: "#unused-fragment",
+      },
+      isSecureContext: secure,
+      NDEFReader: Reader,
+    },
+    AbortController,
+    console: { error: (...args) => errors.push(args) },
+    setTimeout(callback) {
+      onTimeout = callback;
+      return 1;
+    },
+    clearTimeout() {
+      onTimeout = undefined;
+    },
+  });
+  return {
+    get: (id) => elements.get(id),
+    errors,
+    confirm() {
+      elements.get("confirm-write").checked = true;
+      elements.get("confirm-write").listeners.change();
+    },
+    click: (id) => elements.get(id).listeners.click(),
+    timeout: () => onTimeout(),
+  };
+}
+
+function decodeSvg(svg) {
+  const size = Number(svg.match(/viewBox="0 0 (\d+) \d+"/)[1]);
+  const pixels = new Uint8ClampedArray(size * size * 4).fill(255);
+  for (const rect of svg.matchAll(/M(\d+),(\d+)l(\d+),0 0,(\d+)/g)) {
+    const [left, top, width, height] = rect.slice(1).map(Number);
+    for (let y = top; y < top + height; y++) {
+      for (let x = left; x < left + width; x++) {
+        const offset = (y * size + x) * 4;
+        pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = 0;
+      }
+    }
+  }
+  const decoded = jsQR(pixels, size, size);
+  assert.ok(decoded, "The rendered QR SVG must decode successfully.");
+  return decoded.data;
+}
+
+test("desktop QR handoff opens the same writer on a phone, without copying query strings or fragments", () => {
+  for (const origin of [
+    "https://ice.example.com",
+    "https://longer-hostname-for-the-phone-handoff.example.com",
+  ]) {
+    const page = writer({ origin });
+    const writerUrl = `${origin}/w/${token}`;
+    assert.equal(page.get("phone-handoff").hidden, false);
+    assert.equal(page.get("writer-phone-link").href, writerUrl);
+    assert.equal(decodeSvg(page.get("writer-qr").innerHTML), writerUrl);
+    assert.equal(page.get("writer-qr-status").textContent, "");
+    assert.equal(page.errors.length, 0);
+    assert.equal(page.get("write-tag").disabled, true);
+  }
+  const invalid = writer({ path: "/w/invalid" });
+  assert.equal(invalid.get("phone-handoff").hidden, true);
+  assert.equal(invalid.get("writer-qr").innerHTML, "");
+});
+
+test("missing QR generation shows an explicit link fallback without preventing NFC writing", async () => {
+  let written;
+  class Reader {
+    write(message) {
+      written = message;
+      return Promise.resolve();
+    }
+  }
+  const page = writer({ Reader, qrAvailable: false });
+  assert.equal(
+    page.get("writer-phone-link").href,
+    `https://ice.example.com/w/${token}`,
+  );
+  assert.match(
+    page.get("writer-qr-status").textContent,
+    /could not be generated/,
+  );
+  assert.equal(page.get("writer-qr").hidden, true);
+  assert.equal(page.errors.length, 1);
+  page.confirm();
+  await page.click("write-tag");
+  assert.equal(written.records[0].data, riderUrl);
+  assert.match(page.get("write-status").textContent, /Tag written/);
+});
+
+test("local-only QR links explain how to open the writer from another device", () => {
+  for (const origin of [
+    "http://127.0.0.1:8787",
+    "http://localhost:8787",
+    "http://[::1]:8787",
+  ]) {
+    const page = writer({ origin });
+    assert.match(page.get("writer-qr-status").textContent, /local-only link/);
+    assert.equal(
+      decodeSvg(page.get("writer-qr").innerHTML),
+      `${origin}/w/${token}`,
+    );
+  }
+});
+
+test("writer is unavailable on invalid URLs, insecure contexts and unsupported browsers", async () => {
+  let writes = 0;
+  class Reader {
+    write() {
+      writes++;
+      return Promise.resolve();
+    }
+  }
+  for (const options of [
+    { Reader, path: "/write" },
+    { Reader, path: "/w/short" },
+    { Reader, path: `/w/${token}/extra` },
+    { Reader, path: `/r/${token}/write` },
+    { Reader, secure: false },
+    {},
+  ]) {
+    const page = writer(options);
+    assert.equal(page.get("confirm-write").disabled, true);
+    assert.equal(page.get("write-tag").disabled, true);
+    assert.notEqual(page.get("write-status").textContent, "");
+    await page.click("write-tag");
+  }
+  assert.equal(writes, 0);
+});
+
+test("writes exactly one rider URL, only after confirmation, and resets after success", async () => {
+  let message;
+  let options;
+  let finish;
+  let writes = 0;
+  class Reader {
+    write(data, settings) {
+      writes++;
+      message = data;
+      options = settings;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    }
+  }
+  const page = writer({ Reader });
+  assert.equal(page.get("tag-url").textContent, riderUrl);
+  assert.equal(page.get("rider-link").href, riderUrl);
+  await page.click("write-tag");
+  assert.equal(writes, 0);
+  page.confirm();
+  const writing = page.click("write-tag");
+  assert.equal(page.get("cancel-write").hidden, false);
+  assert.equal(page.get("confirm-write").disabled, true);
+  await page.click("write-tag");
+  assert.equal(writes, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(message)), {
+    records: [{ recordType: "url", data: riderUrl }],
+  });
+  assert.equal(options.overwrite, true);
+  assert.equal(options.signal.aborted, false);
+  finish();
+  await writing;
+  assert.match(page.get("write-status").textContent, /Tag written.*verify/);
+  assert.equal(page.get("confirm-write").checked, false);
+  assert.equal(page.get("write-tag").disabled, true);
+  assert.equal(page.get("cancel-write").hidden, true);
+});
+
+test("permission, hardware and write failures are explicit and retryable", async () => {
+  for (const [name, expected] of [
+    ["NotAllowedError", /permission was denied/],
+    ["NotSupportedError", /unavailable/],
+    ["NotReadableError", /Could not access NFC/],
+    ["NetworkError", /could not be written/],
+    ["AbortError", /interrupted/],
+    ["UnexpectedError", /Writing failed/],
+  ]) {
+    class Reader {
+      write() {
+        return Promise.reject({ name });
+      }
+    }
+    const page = writer({ Reader });
+    page.confirm();
+    await page.click("write-tag");
+    assert.match(page.get("write-status").textContent, expected);
+    assert.equal(page.get("confirm-write").disabled, false);
+    assert.equal(page.get("write-tag").disabled, true);
+    page.confirm();
+    assert.equal(page.get("write-tag").disabled, false);
+  }
+});
+
+test("cancel and timeout abort the NFC operation without reporting success", async () => {
+  for (const reason of ["cancel", "timeout"]) {
+    let signal;
+    class Reader {
+      write(_message, options) {
+        signal = options.signal;
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        });
+      }
+    }
+    const page = writer({ Reader });
+    page.confirm();
+    const writing = page.click("write-tag");
+    if (reason === "cancel") page.click("cancel-write");
+    else page.timeout();
+    await writing;
+    assert.equal(signal.aborted, true);
+    assert.match(
+      page.get("write-status").textContent,
+      reason === "cancel" ? /cancelled/ : /Timed out/,
+    );
+    assert.equal(page.get("cancel-write").hidden, true);
+    assert.equal(page.get("confirm-write").disabled, false);
+  }
+});

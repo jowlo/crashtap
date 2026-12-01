@@ -1,0 +1,54 @@
+---
+pagination:
+  data: riders
+  size: 1
+  alias: r
+permalink: "/r/{{ r.token }}/write.html"
+eleventyExcludeFromCollections: true
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+    <meta name="referrer" content="no-referrer">
+    <title>Write an emergency NFC tag</title>
+    <link rel="stylesheet" href="/assets/style.css">
+    <script src="/assets/write-tag.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="banner">
+        <h1>Write an NFC tag</h1>
+      </header>
+      <section aria-labelledby="instructions">
+        <h2 id="instructions">Use Chrome on an Android phone</h2>
+        <p>Enable NFC, unlock your phone and keep this page open. Use a writable NTAG215 sticker.</p>
+        <p>This writes a single website link, not medical information, onto the tag. Anyone who taps it can open the rider's page.</p>
+        <p id="tag-url" class="tag-url"></p>
+        <p><a id="rider-link" hidden>Back to the rider's emergency page</a></p>
+        <p class="warning">Writing replaces existing tag contents. Tags remain rewritable: someone with physical access could change the link. Check the tag regularly.</p>
+        <label class="confirmation">
+          <input id="confirm-write" type="checkbox" disabled>
+          I want to replace the contents of the tag I hold against this phone.
+        </label>
+        <div class="writer-actions">
+          <button id="write-tag" type="button" disabled>Write tag</button>
+          <button id="cancel-write" type="button" hidden>Cancel</button>
+        </div>
+        <p id="write-status" role="status" aria-live="polite">Checking browser NFC support...</p>
+        <noscript>
+          <p>JavaScript is required only for writing a tag. Enable it and open this page in Chrome on Android, or use an NFC-writing app to write the rider's URL as one URL/URI record.</p>
+        </noscript>
+      </section>
+      <section aria-labelledby="after-writing">
+        <h2 id="after-writing">After writing</h2>
+        <p><a href="/assets/emergency-nfc.svg" download="emergency-nfc.svg">Download the vinyl-cut emergency NFC artwork (SVG)</a></p>
+        <p>Close this writer, then tap the tag normally to check it opens the correct rider's emergency page. Test again after mounting the tag, ideally with both Android and iPhone.</p>
+        <p>Do not make the tag permanently read-only: you need to rewrite it when the rider's URL changes.</p>
+        <p>Browser writing needs HTTPS and an NFC-capable Android phone with a supporting browser. Reading the finished tag needs no special app. If browser writing is unavailable, an NFC-writing app can write the same URL.</p>
+      </section>
+    </main>
+  </body>
+</html>

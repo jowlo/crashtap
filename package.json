@@ -1,0 +1,29 @@
+{
+  "name": "crashtap",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "dev": "npm run build && wrangler dev --ip 127.0.0.1",
+    "deploy": "npm run build && wrangler deploy",
+    "users": "node bin/admin.js",
+    "admin": "node bin/admin.js",
+    "db:migrate": "node bin/admin.js migrate",
+    "verify": "node scripts/verify.js",
+    "test": "node --test",
+    "check": "prettier --check ."
+  },
+  "dependencies": {
+    "marked": "^18.4.0"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "prettier": "^3.6.2",
+    "qrcode-generator": "^2.0.4",
+    "wrangler": "^4.50.0"
+  }
+}

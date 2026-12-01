@@ -1,0 +1,521 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { emergencyPage, managementPage } from "../lib/render.js";
+import worker from "../src/worker.js";
+
+const source = await readFile(
+  new URL("../src/static/assets/manage-tag.js", import.meta.url),
+  "utf8",
+);
+const token = "AbCdEfGhIjKlMnOpQrStUw";
+const secret = "s".repeat(43);
+const profile = {
+  name: "Test Rider",
+  birthYear: 1990,
+  bloodType: "Unknown",
+  allergies: ["Unknown"],
+  medications: ["None known"],
+  conditions: ["Unknown"],
+  contacts: [1, 2].map((number) => ({
+    name: `Contact ${number}`,
+    relationship: "Friend",
+    phone: `+44 7700 90000${number}`,
+  })),
+};
+
+test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are accepted", async () => {
+  const response = await worker.fetch(new Request("https://ice.example/"), {});
+  assert.equal(response.status, 200);
+  assert.ok(
+    !response.headers.get("content-security-policy").includes("script-src"),
+  );
+  const html = await response.text();
+  assert.ok(html.includes('class="landing-page"'));
+  assert.ok(html.includes('<section id="faq"'));
+  assert.match(html, /<details><summary>[^<]+<\/summary><p>/);
+  assert.ok(!/<script\b|<form\b/.test(html));
+  assert.ok(!html.includes(token));
+  for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
+    assert.ok(html.includes(`id="${id}"`), `Missing section for #${id}.`);
+  }
+  const head = await worker.fetch(
+    new Request("https://ice.example/", { method: "HEAD" }),
+    {},
+  );
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  const post = await worker.fetch(
+    new Request("https://ice.example/", { method: "POST" }),
+    {},
+  );
+  assert.equal(post.status, 405);
+});
+
+async function page({
+  mode = "manage",
+  hash = `#${secret}`,
+  replies = [{ profile }],
+} = {}) {
+  const html = managementPage(mode);
+  const elements = new Map();
+  function element(tagName = "div") {
+    let id;
+    return {
+      tagName,
+      value: "",
+      checked: false,
+      disabled: false,
+      hidden: false,
+      dataset: { mode },
+      listeners: {},
+      attributes: {},
+      children: [],
+      get id() {
+        return id;
+      },
+      set id(value) {
+        id = value;
+        elements.set(value, this);
+      },
+      addEventListener(event, callback) {
+        this.listeners[event] = callback;
+      },
+      select() {
+        this.selected = true;
+      },
+      append(...children) {
+        for (const child of children) {
+          child.parentElement = this;
+          this.children.push(child);
+        }
+      },
+      remove() {
+        this.parentElement.children.splice(
+          this.parentElement.children.indexOf(this),
+          1,
+        );
+      },
+      setAttribute(name, value) {
+        this.attributes[name] = value;
+      },
+      focus() {
+        this.focused = true;
+      },
+    };
+  }
+  for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
+    const control = element();
+    control.id = id;
+  }
+  const calls = [];
+  let navigated;
+  let copied;
+  const path = mode === "create" ? `/c/${"i".repeat(43)}` : `/m/${token}`;
+  await runInNewContext(source, {
+    document: {
+      getElementById: (id) => elements.get(id),
+      createElement: element,
+    },
+    window: {
+      location: {
+        pathname: path,
+        origin: "https://ice.example",
+        hash,
+        replace(value) {
+          navigated = value;
+        },
+      },
+    },
+    navigator: {
+      clipboard: {
+        async writeText(value) {
+          copied = value;
+        },
+      },
+    },
+    AbortSignal,
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return new Response(JSON.stringify(reply?.body ?? reply), {
+        status: reply?.status ?? 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+  return {
+    get: (id) => elements.get(id),
+    calls,
+    navigated: () => navigated,
+    copied: () => copied,
+    submit: () =>
+      elements.get("profile-form").listeners.submit({ preventDefault() {} }),
+  };
+}
+
+test("creation submits only consented profile fields and retains the returned edit secret in the fragment", async () => {
+  const browser = await page({
+    mode: "create",
+    hash: "",
+    replies: [{ tagToken: token, editToken: secret }],
+  });
+  assert.equal(browser.get("profile-fields").disabled, false);
+  for (const name of ["name", "birthYear", "bloodType"])
+    browser.get(name).value = String(profile[name]);
+  for (const name of ["allergies", "medications", "conditions"]) {
+    browser.get(`${name}-enabled`).checked = true;
+    browser.get(`${name}-enabled`).listeners.change();
+    browser.get(name).value = profile[name].join("\n");
+  }
+  profile.contacts.forEach((contact, index) => {
+    browser.get("add-contact").listeners.click();
+    for (const name of ["name", "relationship", "phone"])
+      browser.get(`contact-${index + 1}-${name}`).value = contact[name];
+  });
+  browser.get("consent").checked = true;
+  await browser.submit();
+  assert.deepEqual(JSON.parse(browser.calls[0].options.body), {
+    profile,
+    consent: true,
+  });
+  assert.equal(browser.calls[0].options.credentials, "omit");
+  assert.equal(browser.calls[0].options.headers.Authorization, undefined);
+  assert.equal(browser.navigated(), `/m/${token}#${secret}`);
+});
+
+test("medical switches default off and disabled drafts are excluded from signup", async () => {
+  const browser = await page({
+    mode: "create",
+    hash: "",
+    replies: [{ tagToken: token, editToken: secret }],
+  });
+  for (const name of ["allergies", "medications", "conditions", "notes"]) {
+    assert.equal(browser.get(`${name}-enabled`).checked, false);
+    assert.equal(browser.get(`${name}-enabled`).disabled, false);
+    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).required, false);
+    browser.get(name).value = "Disabled draft must not be published";
+  }
+  for (const name of ["name", "birthYear", "bloodType"])
+    browser.get(name).value = String(profile[name]);
+  browser.get("consent").checked = true;
+  await browser.submit();
+  const submitted = JSON.parse(browser.calls[0].options.body).profile;
+  assert.deepEqual(submitted, {
+    ...profile,
+    allergies: [],
+    medications: [],
+    conditions: [],
+    contacts: [],
+  });
+});
+
+test("editing restores enabled medical fields and notes; disabling excludes data but preserves the unsaved draft", async () => {
+  const notes = "## Important\n\n**Call** the supplied emergency contact.";
+  const existing = { ...profile, allergies: [], conditions: [], notes };
+  const browser = await page({
+    replies: [{ profile: existing }, { ok: true }, { ok: true }],
+  });
+  for (const name of ["allergies", "conditions"]) {
+    assert.equal(browser.get(`${name}-enabled`).checked, false);
+    assert.equal(browser.get(name).disabled, true);
+  }
+  for (const name of ["medications", "notes"]) {
+    assert.equal(browser.get(`${name}-enabled`).checked, true);
+    assert.equal(browser.get(name).disabled, false);
+    assert.equal(browser.get(name).required, true);
+    browser.get(`${name}-enabled`).checked = false;
+    browser.get(`${name}-enabled`).listeners.change();
+    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).required, false);
+  }
+  assert.equal(browser.get("notes").value, notes);
+  assert.equal(
+    browser.get("medications").value,
+    profile.medications.join("\n"),
+  );
+  browser.get("allergies-enabled").checked = true;
+  browser.get("allergies-enabled").listeners.change();
+  assert.equal(browser.get("allergies").disabled, false);
+  assert.equal(browser.get("allergies").focused, true);
+  browser.get("allergies").value = "Penicillin";
+  await browser.submit();
+  const submitted = JSON.parse(browser.calls[1].options.body).profile;
+  assert.deepEqual(submitted, {
+    ...profile,
+    allergies: ["Penicillin"],
+    medications: [],
+    conditions: [],
+  });
+  browser.get("notes-enabled").checked = true;
+  browser.get("notes-enabled").listeners.change();
+  assert.equal(browser.get("notes").disabled, false);
+  assert.equal(browser.get("notes").value, notes);
+  await browser.submit();
+  assert.deepEqual(JSON.parse(browser.calls[2].options.body).profile, {
+    ...submitted,
+    notes,
+  });
+});
+
+test("contacts can be added up to five, removed without mixing fields, and saved as an empty list", async () => {
+  const browser = await page({
+    replies: [{ profile }, { ok: true }, { ok: true }],
+  });
+  assert.equal(browser.get("contacts").children.length, 2);
+  for (let index = 3; index <= 5; index++) {
+    browser.get("add-contact").listeners.click();
+    browser.get(`contact-${index}-name`).value = `Contact ${index}`;
+    browser.get(`contact-${index}-relationship`).value = "Friend";
+    browser.get(`contact-${index}-phone`).value = `+44 7700 90000${index}`;
+  }
+  assert.equal(browser.get("add-contact").disabled, true);
+  browser.get("add-contact").listeners.click();
+  assert.equal(browser.get("contacts").children.length, 5);
+  await browser.submit();
+  const saved = JSON.parse(browser.calls[1].options.body).profile.contacts;
+  assert.equal(saved.length, 5);
+  assert.deepEqual(saved.slice(0, 2), profile.contacts);
+  const first = browser.get("contacts").children[0];
+  first.children.at(-1).listeners.click();
+  assert.equal(browser.get("add-contact").disabled, false);
+  assert.equal(
+    browser.get("contacts").children[0].children[0].textContent,
+    "Emergency contact 1",
+  );
+  assert.equal(browser.get("contact-2-name").value, profile.contacts[1].name);
+  for (const group of [...browser.get("contacts").children])
+    group.children.at(-1).listeners.click();
+  assert.equal(browser.get("contacts").children.length, 0);
+  await browser.submit();
+  assert.deepEqual(
+    JSON.parse(browser.calls[2].options.body).profile.contacts,
+    [],
+  );
+});
+
+test("new profiles can be submitted without adding any contacts", async () => {
+  const browser = await page({
+    mode: "create",
+    hash: "",
+    replies: [{ tagToken: token, editToken: secret }],
+  });
+  for (const name of ["name", "birthYear", "bloodType"])
+    browser.get(name).value = String(profile[name]);
+  for (const name of ["allergies", "medications", "conditions"])
+    browser.get(name).value = profile[name].join("\n");
+  browser.get("consent").checked = true;
+  await browser.submit();
+  assert.deepEqual(
+    JSON.parse(browser.calls[0].options.body).profile.contacts,
+    [],
+  );
+  assert.equal(browser.navigated(), `/m/${token}#${secret}`);
+});
+
+test("emergency cards have heading bars and decorative phone icons only for supplied contacts", () => {
+  for (const count of [0, 5]) {
+    const contacts = Array.from({ length: count }, (_, index) => ({
+      ...profile.contacts[0],
+      name: `Contact ${index + 1}`,
+    }));
+    const html = emergencyPage({ ...profile, contacts }, token);
+    assert.equal(
+      (html.match(/class="card-header"/g) ?? []).length,
+      count ? 5 : 4,
+    );
+    assert.equal(
+      (html.match(/class="card-body"/g) ?? []).length,
+      count ? 5 : 4,
+    );
+    assert.equal((html.match(/href="tel:/g) ?? []).length, count);
+    assert.equal(
+      (
+        html.match(
+          /<div class="contact-line"><h3>[^<]*<\/h3><a class="phone"[^>]*>[\s\S]*?<\/a><\/div><p class="muted">/g,
+        ) ?? []
+      ).length,
+      count,
+    );
+    assert.equal(
+      (html.match(/class="phone-icon"[^>]*aria-hidden="true"/g) ?? []).length,
+      count,
+    );
+    assert.equal(html.includes("<h2>Emergency contacts</h2>"), count > 0);
+    assert.equal(
+      (
+        html.match(
+          /<header class="card-header"><h2>Emergency contacts<\/h2><p class="card-hint muted">Tap a number to call\.<\/p><\/header>/g,
+        ) ?? []
+      ).length,
+      count ? 1 : 0,
+    );
+    assert.ok(!/<div class="card-body"><p[^>]*>Tap a number/.test(html));
+    assert.ok(!/<script\b/.test(html));
+  }
+});
+
+test("empty medical sections show None; absent or empty notes have no emergency card", () => {
+  for (const notes of [undefined, "", " \n "]) {
+    const html = emergencyPage(
+      { ...profile, allergies: [], medications: [], conditions: [], notes },
+      token,
+    );
+    assert.equal(
+      (html.match(/<div class="card-body"><p>None<\/p><\/div>/g) ?? []).length,
+      3,
+    );
+    assert.ok(!html.includes("<h2>Additional notes</h2>"));
+    assert.ok(!html.includes('class="markdown-notes"'));
+  }
+});
+
+test("additional notes render Markdown as script-free content without HTML, unsafe links or remote images", () => {
+  const notes = `# Important
+
+**Bold**, *emphasis* and \`inline code\`.
+
+- First instruction
+- [Call](tel:+447700900001)
+
+[More information](https://clinic.example/?a=1&b=2)
+
+> Quoted instruction
+
+\`\`\`
+<code sample>
+\`\`\``;
+  const html = emergencyPage({ ...profile, notes }, token);
+  assert.ok(html.includes("<h2>Additional notes</h2>"));
+  assert.ok(html.includes("<h3>Important</h3>"));
+  assert.ok(html.includes("<strong>Bold</strong>"));
+  assert.ok(html.includes("<em>emphasis</em>"));
+  assert.ok(html.includes("<code>inline code</code>"));
+  assert.match(html, /<ul>\s*<li>First instruction<\/li>/);
+  assert.ok(
+    html.includes('href="tel:+447700900001" rel="noreferrer nofollow"'),
+  );
+  assert.ok(
+    html.includes(
+      'href="https://clinic.example/?a=1&amp;b=2" rel="noreferrer nofollow"',
+    ),
+  );
+  assert.match(html, /<blockquote>\s*<p>Quoted instruction<\/p>/);
+  assert.ok(html.includes("<pre><code>&lt;code sample&gt;"));
+  assert.ok(!/<script\b/.test(html));
+  for (const malicious of [
+    '<script src="https://tracking.example/script.js"></script>',
+    '</div><img src="https://tracking.example/pixel" onerror="alert(1)">',
+    '<svg onload="alert(1)"><script>alert(1)</script></svg>',
+    "<style>body{display:none}</style>",
+    "[Click](javascript:alert(1))",
+    "[Click](java&#x73;cript:alert(1))",
+    "[Click](data:text/html,evil)",
+    "[Click](vbscript:msgbox(1))",
+    '[Click](https://clinic.example/"onmouseover="alert(1))',
+    "![External image](https://tracking.example/pixel)",
+    "![Reference image][image]\n\n[image]: https://tracking.example/pixel",
+    "![![Nested image](https://tracking.example/inner)](https://tracking.example/outer)",
+    "[![Click](javascript:alert(1))](javascript:alert(1))",
+  ]) {
+    const output = emergencyPage({ ...profile, notes: malicious }, token);
+    const body = output.match(
+      /<div class="markdown-notes">([\s\S]*?)<\/div>/,
+    )[1];
+    assert.doesNotMatch(
+      body,
+      /<(?:script|img|svg|style|iframe|object|embed|form|input)\b/i,
+    );
+    assert.doesNotMatch(body, /<[^>]*\s(?:on\w+|style|src)\s*=/i);
+    assert.doesNotMatch(body, /href="(?:javascript|data|vbscript):/i);
+    assert.equal((output.match(/<img\b/g) ?? []).length, 1);
+  }
+});
+
+test("management loads/saves/deletes only its tag using the authorization header; copying keeps the full fragment", async () => {
+  const browser = await page({
+    replies: [{ profile }, { ok: true }, { ok: true }],
+  });
+  assert.equal(browser.get("name").value, profile.name);
+  assert.equal(browser.get("profile-fields").disabled, false);
+  assert.equal(browser.get("notes-enabled").checked, false);
+  assert.equal(browser.get("notes").disabled, true);
+  assert.equal(browser.get("medications-enabled").checked, true);
+  browser.get("name").value = "Changed Rider";
+  await browser.submit();
+  assert.match(browser.get("form-status").textContent, /Changes saved/);
+  assert.equal(
+    JSON.parse(browser.calls[1].options.body).profile.name,
+    "Changed Rider",
+  );
+  await browser.get("copy-link").listeners.click();
+  assert.equal(browser.copied(), `https://ice.example/m/${token}#${secret}`);
+  await browser.get("delete-tag").listeners.click();
+  assert.equal(browser.calls.length, 2);
+  browser.get("confirm-delete").checked = true;
+  browser.get("confirm-delete").listeners.change();
+  await browser.get("delete-tag").listeners.click();
+  assert.equal(browser.get("profile-fields").disabled, true);
+  assert.equal(browser.get("profile-form").hidden, true);
+  assert.equal(browser.get("access-panel").hidden, true);
+  for (const call of browser.calls) {
+    assert.equal(call.url, `/m/${token}/data`);
+    assert.ok(!call.url.includes(secret));
+    assert.equal(call.options.headers.Authorization, `Bearer ${secret}`);
+  }
+  assert.deepEqual(
+    browser.calls.map((call) => call.options.method),
+    ["GET", "PUT", "DELETE"],
+  );
+});
+
+test("incomplete credentials and failed loads cannot enable editing; failed saves remain retryable", async () => {
+  const missing = await page({ hash: "" });
+  assert.equal(missing.calls.length, 0);
+  assert.equal(missing.get("profile-fields").disabled, true);
+  for (const name of ["allergies", "medications", "conditions", "notes"]) {
+    assert.equal(missing.get(`${name}-enabled`).disabled, true);
+    assert.equal(missing.get(name).disabled, true);
+  }
+  assert.match(
+    missing.get("form-status").textContent,
+    /complete private edit link/,
+  );
+  const invalid = await page({
+    replies: [{ status: 401, body: { error: "Invalid edit link." } }],
+  });
+  assert.equal(invalid.get("profile-fields").disabled, true);
+  assert.match(invalid.get("form-status").textContent, /Invalid edit link/);
+  const failure = await page({
+    replies: [{ profile }, new Error("offline"), { ok: true }],
+  });
+  await failure.submit();
+  assert.match(
+    failure.get("form-status").textContent,
+    /Error: Could not reach/,
+  );
+  assert.equal(failure.get("profile-fields").disabled, false);
+  await failure.submit();
+  assert.match(failure.get("form-status").textContent, /Changes saved/);
+});
+
+test("D1 failures are explicit 503s, not success-shaped missing profiles", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const result = await worker.fetch(
+    new Request(`https://ice.example/r/${token}`),
+    {
+      DB: {
+        prepare() {
+          throw new Error("PRIVATE DATABASE DETAIL");
+        },
+      },
+    },
+  );
+  assert.equal(result.status, 503);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  assert.ok(!(await result.text()).includes("PRIVATE DATABASE DETAIL"));
+  assert.equal(log.mock.calls.length, 1);
+});

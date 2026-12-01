@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.wrangler/
+data/
+.env
+.env.*
+!.env.example
+.dev.vars*
+*.log
+*.sqlite*
+*.db
+*.db-*
+*.dump
+*.bak
+*.sql
+!migrations/*.sql
+*private-edit-link*.txt

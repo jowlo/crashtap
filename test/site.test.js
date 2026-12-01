@@ -1,0 +1,939 @@
+import assert from "node:assert/strict";
+import { spawn, execFile as execFileCallback } from "node:child_process";
+import { once } from "node:events";
+import {
+  cp,
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import test from "node:test";
+import { verifySite } from "../lib/verify.js";
+import { newRider } from "../lib/riders.js";
+import { hashSecret, randomToken } from "../lib/profile.js";
+import { emergencyPage } from "../lib/render.js";
+
+const execFile = promisify(execFileCallback);
+const root = fileURLToPath(new URL("../", import.meta.url));
+const fakeProfile = {
+  name: '<img src=x onerror="alert(1)"> & Test Rider',
+  birthYear: 1990,
+  bloodType: "O+",
+  allergies: ['<script>alert("allergy")</script>'],
+  medications: ["None known"],
+  conditions: ["Unknown"],
+  contacts: [
+    { name: "Contact <One>", relationship: "Friend", phone: "+44 7700 900001" },
+    { name: "Contact Two", relationship: "Sibling", phone: "+44 7700 900002" },
+  ],
+};
+
+async function workspace() {
+  const directory = await mkdtemp(join(tmpdir(), "crashtap-site-"));
+  for (const path of [
+    "package.json",
+    "wrangler.jsonc",
+    "src",
+    "lib",
+    "scripts",
+    "bin",
+    "migrations",
+  ]) {
+    await cp(join(root, path), join(directory, path), { recursive: true });
+  }
+  await symlink(
+    join(root, "node_modules"),
+    join(directory, "node_modules"),
+    "dir",
+  );
+  return directory;
+}
+
+function run(directory, script, args = [], env = {}) {
+  return execFile(process.execPath, [script, ...args], {
+    cwd: directory,
+    timeout: 90000,
+    env: {
+      ...process.env,
+      CRASHTAP_BASE_URL: "",
+      CYCLESOS_BASE_URL: "",
+      ...env,
+      WRANGLER_SEND_METRICS: "false",
+    },
+  });
+}
+
+async function sql(directory, command) {
+  const result = await run(directory, "node_modules/wrangler/bin/wrangler.js", [
+    "d1",
+    "execute",
+    "DB",
+    "--local",
+    "--json",
+    "--command",
+    command,
+  ]);
+  return JSON.parse(result.stdout).flatMap((entry) => entry.results);
+}
+
+test(
+  "CLI lifecycle, escaped runtime pages, clean asset builds and fail-closed output",
+  { timeout: 180000 },
+  async () => {
+    const directory = await workspace();
+    const data = join(directory, "data", "riders.json");
+    try {
+      const configFile = join(directory, "wrangler.jsonc");
+      const config = await readFile(configFile, "utf8");
+      await writeFile(
+        configFile,
+        config.replaceAll('"crashtap"', '"cyclesos"'),
+      );
+      await mkdir(join(directory, "data"), { mode: 0o700 });
+      const rider = newRider(fakeProfile);
+      const source = JSON.stringify([rider]);
+      await writeFile(data, source, { mode: 0o600 });
+      await rm(join(directory, "migrations", "0002_durable_invites.sql"));
+      await run(directory, "bin/admin.js", ["migrate"]);
+      const legacyInviteHash = await hashSecret(randomToken(32));
+      const legacyExpiry = Math.floor(Date.now() / 1000) + 86400;
+      await sql(
+        directory,
+        `INSERT INTO invites (token_hash, expires_at, consumed_at, tag_token)
+        VALUES ('${legacyInviteHash}', ${legacyExpiry}, 123, '${rider.token}')`,
+      );
+      const importArgs = [
+        "import",
+        "--file",
+        data,
+        "--yes",
+        "--base-url",
+        "https://ice.example.com",
+      ];
+      const added = await run(directory, "bin/admin.js", importArgs);
+      const secret = added.stdout.match(/#([A-Za-z0-9_-]{43})/)[1];
+      await writeFile(configFile, config);
+      await cp(
+        join(root, "migrations", "0002_durable_invites.sql"),
+        join(directory, "migrations", "0002_durable_invites.sql"),
+      );
+      await run(directory, "bin/admin.js", ["migrate"]);
+      assert.deepEqual(await sql(directory, "SELECT * FROM invites"), [
+        {
+          token_hash: legacyInviteHash,
+          expires_at: legacyExpiry,
+          consumed_at: 123,
+          tag_token: rider.token,
+          reusable: 0,
+          revoked_at: null,
+        },
+      ]);
+      assert.ok(
+        added.stdout.includes(`https://ice.example.com/m/${rider.token}#`),
+      );
+      assert.equal((await stat(data)).mode & 0o777, 0o600);
+      assert.equal(await readFile(data, "utf8"), source);
+      const [stored] = await sql(
+        directory,
+        "SELECT token, edit_hash, profile_json FROM tags",
+      );
+      assert.equal(stored.token, rider.token);
+      assert.equal(stored.edit_hash, await hashSecret(secret));
+      assert.deepEqual(JSON.parse(stored.profile_json), fakeProfile);
+      const envInvite = await run(directory, "bin/admin.js", ["invite"], {
+        CRASHTAP_BASE_URL: "https://new.example.com",
+        CYCLESOS_BASE_URL: "https://legacy.example.com",
+      });
+      assert.match(
+        envInvite.stdout,
+        /Invitation: https:\/\/new\.example\.com\/c\//,
+      );
+      const legacyEnvInvite = await run(directory, "bin/admin.js", ["invite"], {
+        CRASHTAP_BASE_URL: undefined,
+        CYCLESOS_BASE_URL: "https://legacy.example.com",
+      });
+      assert.match(
+        legacyEnvInvite.stdout,
+        /Invitation: https:\/\/legacy\.example\.com\/c\//,
+      );
+      const duplicate = await run(directory, "bin/admin.js", importArgs);
+      assert.match(duplicate.stdout, /Imported 0 tag/);
+      assert.ok(!duplicate.stdout.includes("#"));
+      const listed = await run(directory, "bin/admin.js", ["list"]);
+      assert.ok(listed.stdout.includes(rider.token));
+      assert.ok(!listed.stdout.includes(secret));
+      assert.ok(!listed.stdout.includes(rider.contacts[0].phone));
+      await assert.rejects(
+        run(directory, "bin/admin.js", ["remove", rider.token]),
+      );
+      await assert.rejects(
+        run(directory, "bin/admin.js", ["edit-link", rider.token]),
+      );
+      await mkdir(join(directory, "dist", "r"), { recursive: true });
+      await writeFile(
+        join(directory, "dist", "r", "obsolete.html"),
+        "Private obsolete content",
+      );
+      const built = await run(directory, "scripts/build.js");
+      assert.ok(
+        !`${built.stdout}${built.stderr}`.includes(rider.token),
+        "Build must not log token filenames",
+      );
+      const html = emergencyPage(JSON.parse(stored.profile_json), rider.token);
+      assert.ok(html.includes("&lt;img"));
+      assert.ok(html.includes("&lt;script&gt;"));
+      assert.ok(!/<script\b/.test(html));
+      assert.equal((html.match(/<img\b/g) ?? []).length, 1);
+      assert.match(
+        html,
+        /<header class="site-header">\s*<img[^>]+src="\/assets\/emergency-nfc\.svg"[^>]+alt="Star of Life and NFC contactless symbol"/,
+      );
+      assert.equal((html.match(/href="tel:/g) ?? []).length, 2);
+      assert.ok(html.includes('href="tel:+447700900001"'));
+      assert.ok(html.includes('name="referrer" content="no-referrer"'));
+      assert.ok(html.includes(`href="/w/${rider.token}"`));
+      assert.ok(html.includes("noindex, nofollow, noarchive, nosnippet"));
+      assert.ok(!html.includes("<One>"));
+      assert.deepEqual((await readdir(join(directory, "dist"))).sort(), [
+        "_headers",
+        "assets",
+        "robots.txt",
+      ]);
+      const recovered = await run(directory, "bin/admin.js", [
+        "edit-link",
+        rider.token,
+        "--yes",
+        "--base-url",
+        "https://ice.example.com",
+      ]);
+      const replacement = recovered.stdout.match(/#([A-Za-z0-9_-]{43})/)[1];
+      assert.notEqual(replacement, secret);
+      const [changed] = await sql(
+        directory,
+        "SELECT token, edit_hash FROM tags",
+      );
+      assert.equal(changed.token, rider.token);
+      assert.equal(changed.edit_hash, await hashSecret(replacement));
+      await run(directory, "bin/admin.js", ["remove", rider.token, "--yes"]);
+      assert.equal(
+        (await sql(directory, "SELECT count(*) AS count FROM tags"))[0].count,
+        0,
+      );
+      await run(directory, "scripts/build.js");
+      await assert.rejects(stat(join(directory, "dist", "r")));
+      await writeFile(data, "{broken private JSON");
+      await assert.rejects(
+        run(directory, "bin/admin.js", importArgs),
+        (error) => {
+          assert.ok(
+            !`${error.stdout}${error.stderr}`.includes("broken private"),
+          );
+          return true;
+        },
+      );
+      await run(directory, "scripts/build.js");
+      await rm(join(directory, "src", "static", "robots.txt"));
+      await assert.rejects(run(directory, "scripts/build.js"), (error) => {
+        assert.ok(!`${error.stdout}${error.stderr}`.includes("broken private"));
+        return true;
+      });
+      await assert.rejects(stat(join(directory, "dist")));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "Workers serves clean URLs, required headers and identical real 404s",
+  { timeout: 240000 },
+  async () => {
+    const directory = await workspace();
+    let child;
+    try {
+      const rider = newRider(fakeProfile);
+      const second = newRider({ ...fakeProfile, name: "Second Example" });
+      const riders = [
+        rider,
+        second,
+        ...Array.from({ length: 98 }, () => newRider(fakeProfile)),
+      ];
+      await mkdir(join(directory, "data"));
+      await writeFile(
+        join(directory, "data", "riders.json"),
+        JSON.stringify(riders),
+      );
+      await run(directory, "scripts/build.js");
+      await run(directory, "bin/admin.js", ["migrate"]);
+      await run(directory, "bin/admin.js", [
+        "import",
+        "--file",
+        "data/riders.json",
+        "--yes",
+        "--base-url",
+        "https://ice.example.com",
+      ]);
+      const removedToken = riders.at(-1).token;
+      await run(directory, "bin/admin.js", ["remove", removedToken, "--yes"]);
+      const headers = await readFile(
+        join(directory, "dist", "_headers"),
+        "utf8",
+      );
+      assert.equal((headers.match(/^\/\S*/gm) ?? []).length, 3);
+      assert.ok(riders.every((entry) => !headers.includes(entry.token)));
+      child = spawn(
+        process.execPath,
+        [
+          join(root, "node_modules", "wrangler", "bin", "wrangler.js"),
+          "dev",
+          "--ip",
+          "127.0.0.1",
+          "--port",
+          "0",
+          "--inspector-port",
+          "0",
+        ],
+        {
+          cwd: directory,
+          env: {
+            ...process.env,
+            WRANGLER_SEND_METRICS: "false",
+            BROWSER: "none",
+            CI: "true",
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      const base = await new Promise((resolve, reject) => {
+        let output = "";
+        const timer = setTimeout(
+          () => reject(new Error("Local Workers startup timed out.")),
+          60000,
+        );
+        function onData(chunk) {
+          output += chunk.toString();
+          const match = output.match(/Ready on (http:\/\/127\.0\.0\.1:\d+)/);
+          if (match) {
+            clearTimeout(timer);
+            resolve(match[1]);
+          }
+        }
+        child.stdout.on("data", onData);
+        child.stderr.on("data", onData);
+        child.once("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        child.once("exit", (code) => {
+          clearTimeout(timer);
+          reject(
+            new Error(
+              `Local Workers exited before readiness (${code}): ${output}`,
+            ),
+          );
+        });
+      });
+      const firstHtml = await (await fetch(`${base}/r/${rider.token}`)).text();
+      const stylesheet = firstHtml.match(
+        /<link rel="stylesheet" href="([^"]+)"/,
+      )[1];
+      const fontStyles = await (await fetch(`${base}${stylesheet}`)).text();
+      assert.match(fontStyles, /font-family:\s*"Atkinson Hyperlegible"/);
+      const fontPaths = [
+        ...fontStyles.matchAll(/url\("(\/assets\/fonts\/[^"]+\.woff2)"\)/g),
+      ].map((match) => match[1]);
+      assert.equal(fontPaths.length, 4);
+      for (const path of fontPaths) {
+        const font = await fetch(`${base}${path}`);
+        assert.equal(font.status, 200);
+        assert.match(font.headers.get("content-type"), /^font\/woff2/);
+        const bytes = Buffer.from(await font.arrayBuffer());
+        assert.equal(bytes.toString("ascii", 0, 4), "wOF2");
+        assert.equal(bytes.readUInt32BE(8), bytes.length);
+      }
+      const secondHtml = await (
+        await fetch(`${base}/r/${second.token}`)
+      ).text();
+      assert.ok(firstHtml.includes("&lt;img"));
+      assert.ok(firstHtml.includes("&lt;script&gt;"));
+      assert.ok(!/<script\b/.test(firstHtml));
+      assert.ok(!firstHtml.includes(second.name));
+      assert.ok(secondHtml.includes(second.name));
+      assert.ok(!secondHtml.includes("&lt;img"));
+      const request = (path, method = "GET", body, secret, origin = base) =>
+        fetch(`${base}${path}`, {
+          method,
+          headers: {
+            Origin: origin,
+            ...(body ? { "Content-Type": "application/json" } : {}),
+            ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+          },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+      const issued = await run(directory, "bin/admin.js", [
+        "add",
+        "--base-url",
+        base,
+        "--days",
+        "1",
+      ]);
+      const invite = issued.stdout.match(/\/c\/([A-Za-z0-9_-]{43})/)[1];
+      for (const method of ["GET", "HEAD", "GET"])
+        assert.equal((await request(`/c/${invite}`, method)).status, 200);
+      assert.equal(
+        (
+          await request(`/c/${invite}`, "POST", {
+            profile: fakeProfile,
+            consent: false,
+          })
+        ).status,
+        400,
+      );
+      assert.equal(
+        (
+          await request(
+            `/c/${invite}`,
+            "POST",
+            { profile: fakeProfile, consent: true },
+            undefined,
+            "https://other.example",
+          )
+        ).status,
+        403,
+      );
+      assert.equal((await request(`/c/${invite}`)).status, 200);
+      const fiveContacts = Array.from({ length: 5 }, (_, index) => ({
+        ...fakeProfile.contacts[0],
+        name: `Contact ${index + 1}`,
+        phone: `+44 7700 90000${index + 1}`,
+      }));
+      const tooManyContacts = [...fiveContacts, fakeProfile.contacts[0]];
+      assert.equal(
+        (
+          await request(`/c/${invite}`, "POST", {
+            profile: { ...fakeProfile, contacts: tooManyContacts },
+            consent: true,
+          })
+        ).status,
+        400,
+      );
+      const createdProfile = {
+        ...fakeProfile,
+        allergies: [],
+        medications: [],
+        conditions: [],
+        contacts: [],
+      };
+      const raced = await Promise.all(
+        [1, 2].map(() =>
+          request(`/c/${invite}`, "POST", {
+            profile: createdProfile,
+            consent: true,
+          }),
+        ),
+      );
+      assert.deepEqual(raced.map((result) => result.status).sort(), [201, 410]);
+      const tag = await raced.find((result) => result.status === 201).json();
+      assert.equal((await request(`/c/${invite}`)).status, 410);
+      assert.equal(
+        (await sql(directory, "SELECT count(*) AS count FROM tags"))[0].count,
+        100,
+      );
+      const [stored] = await sql(
+        directory,
+        `SELECT edit_hash FROM tags WHERE token = '${tag.tagToken}'`,
+      );
+      assert.equal(stored.edit_hash, await hashSecret(tag.editToken));
+      const [storedInvite] = await sql(
+        directory,
+        "SELECT token_hash FROM invites",
+      );
+      assert.equal(storedInvite.token_hash, await hashSecret(invite));
+      const shell = await request(`/m/${tag.tagToken}`);
+      assert.equal(shell.headers.get("cache-control"), "no-store");
+      const shellHtml = await shell.text();
+      assert.ok(!shellHtml.includes(fakeProfile.contacts[0].phone));
+      const editorScriptPath = shellHtml.match(
+        /src="(\/assets\/manage-tag\.js[^"]*)"/,
+      )?.[1];
+      assert.ok(editorScriptPath);
+      const editorScript = await request(editorScriptPath);
+      assert.equal(editorScript.status, 200);
+      assert.equal(
+        editorScript.headers.get("cache-control"),
+        "private, no-cache",
+      );
+      await editorScript.arrayBuffer();
+      assert.equal((await request(`/m/${tag.tagToken}/data`)).status, 401);
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "GET",
+            undefined,
+            randomToken(32),
+          )
+        ).status,
+        401,
+      );
+      const own = await request(
+        `/m/${tag.tagToken}/data`,
+        "GET",
+        undefined,
+        tag.editToken,
+      );
+      assert.equal(own.headers.get("cache-control"), "no-store");
+      assert.deepEqual((await own.json()).profile, createdProfile);
+      assert.ok(
+        !(await (await request(`/r/${tag.tagToken}`)).text()).includes(
+          tag.editToken,
+        ),
+      );
+      const defaultHtml = await (await request(`/r/${tag.tagToken}`)).text();
+      assert.equal(
+        (defaultHtml.match(/<div class="card-body"><p>None<\/p><\/div>/g) ?? [])
+          .length,
+        3,
+      );
+      assert.ok(!defaultHtml.includes("<h2>Additional notes</h2>"));
+      for (const method of ["GET", "PUT", "DELETE"]) {
+        assert.equal(
+          (
+            await request(
+              `/m/${rider.token}/data`,
+              method,
+              method === "PUT" ? { profile: fakeProfile } : undefined,
+              tag.editToken,
+            )
+          ).status,
+          401,
+        );
+      }
+      const updated = {
+        ...fakeProfile,
+        name: "Changed without rewriting NFC",
+        notes:
+          "## Instructions\n\n**Call** an emergency contact.\n\n- Stay nearby.",
+      };
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "PUT",
+            { profile: updated },
+            tag.editToken,
+          )
+        ).status,
+        200,
+      );
+      const updatedHtml = await (await request(`/r/${tag.tagToken}`)).text();
+      assert.ok(updatedHtml.includes(updated.name));
+      assert.ok(updatedHtml.includes("<h2>Additional notes</h2>"));
+      assert.ok(updatedHtml.includes("<strong>Call</strong>"));
+      assert.ok(!/<script\b/.test(updatedHtml));
+      const saved = await request(
+        `/m/${tag.tagToken}/data`,
+        "GET",
+        undefined,
+        tag.editToken,
+      );
+      assert.deepEqual((await saved.json()).profile, updated);
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "PUT",
+            { profile: createdProfile },
+            tag.editToken,
+          )
+        ).status,
+        200,
+      );
+      const disabledHtml = await (await request(`/r/${tag.tagToken}`)).text();
+      assert.ok(!disabledHtml.includes("<h2>Additional notes</h2>"));
+      assert.ok(!disabledHtml.includes("<strong>Call</strong>"));
+      for (const contacts of [[], fiveContacts]) {
+        assert.equal(
+          (
+            await request(
+              `/m/${tag.tagToken}/data`,
+              "PUT",
+              {
+                profile: { ...updated, contacts },
+              },
+              tag.editToken,
+            )
+          ).status,
+          200,
+        );
+        const saved = await request(
+          `/m/${tag.tagToken}/data`,
+          "GET",
+          undefined,
+          tag.editToken,
+        );
+        assert.deepEqual((await saved.json()).profile.contacts, contacts);
+        const publicHtml = await (await request(`/r/${tag.tagToken}`)).text();
+        assert.equal(
+          (publicHtml.match(/href="tel:/g) ?? []).length,
+          contacts.length,
+        );
+      }
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "PUT",
+            {
+              profile: { ...updated, contacts: tooManyContacts },
+            },
+            tag.editToken,
+          )
+        ).status,
+        400,
+      );
+      assert.equal(
+        (
+          await (
+            await request(
+              `/m/${tag.tagToken}/data`,
+              "GET",
+              undefined,
+              tag.editToken,
+            )
+          ).json()
+        ).profile.contacts.length,
+        5,
+      );
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "PUT",
+            { profile: updated },
+            tag.editToken,
+            "https://other.example",
+          )
+        ).status,
+        403,
+      );
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "PUT",
+            { profile: { ...updated, homeAddress: "Never publish" } },
+            tag.editToken,
+          )
+        ).status,
+        400,
+      );
+      const large = await fetch(`${base}/c/${randomToken(32)}`, {
+        method: "POST",
+        headers: { Origin: base, "Content-Type": "application/json" },
+        body: "x".repeat(65537),
+      });
+      assert.equal(large.status, 413);
+      const expired = randomToken(32);
+      await sql(
+        directory,
+        `INSERT INTO invites (token_hash, expires_at) VALUES ('${await hashSecret(expired)}', 1)`,
+      );
+      assert.equal((await request(`/c/${expired}`)).status, 410);
+      assert.equal(
+        (
+          await request(`/c/${expired}`, "POST", {
+            profile: fakeProfile,
+            consent: true,
+          })
+        ).status,
+        410,
+      );
+      const recovery = await run(directory, "bin/admin.js", [
+        "edit-link",
+        tag.tagToken,
+        "--yes",
+        "--base-url",
+        base,
+      ]);
+      const replacement = recovery.stdout.match(/#([A-Za-z0-9_-]{43})/)[1];
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "GET",
+            undefined,
+            tag.editToken,
+          )
+        ).status,
+        401,
+      );
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "GET",
+            undefined,
+            replacement,
+          )
+        ).status,
+        200,
+      );
+      assert.equal((await request(`/r/${tag.tagToken}`)).status, 200);
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "DELETE",
+            undefined,
+            replacement,
+          )
+        ).status,
+        200,
+      );
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "GET",
+            undefined,
+            replacement,
+          )
+        ).status,
+        401,
+      );
+      assert.equal(
+        (
+          await request(`/c/${invite}`, "POST", {
+            profile: fakeProfile,
+            consent: true,
+          })
+        ).status,
+        410,
+      );
+      await assert.rejects(
+        run(directory, "bin/admin.js", ["add", "--durable", "--days", "1"]),
+      );
+      const durableIssued = await run(directory, "bin/admin.js", [
+        "add",
+        "--durable",
+        "--base-url",
+        base,
+      ]);
+      const durableToken = durableIssued.stdout.match(
+        /\/c\/([A-Za-z0-9_-]{43})/,
+      )[1];
+      const durableId = durableIssued.stdout.match(
+        /Invitation ID: ([a-f0-9]{64})/,
+      )[1];
+      assert.equal(durableId, await hashSecret(durableToken));
+      assert.deepEqual(
+        await sql(
+          directory,
+          `SELECT expires_at, reusable, consumed_at, revoked_at FROM invites WHERE token_hash = '${durableId}'`,
+        ),
+        [
+          {
+            expires_at: null,
+            reusable: 1,
+            consumed_at: null,
+            revoked_at: null,
+          },
+        ],
+      );
+      for (const method of ["GET", "HEAD"]) {
+        const available = await request(`/c/${durableToken}`, method);
+        assert.equal(available.status, 200);
+        assert.equal(available.headers.get("cache-control"), "no-store");
+      }
+      assert.equal(
+        (
+          await request(`/c/${durableToken}`, "POST", {
+            profile: fakeProfile,
+            consent: false,
+          })
+        ).status,
+        400,
+      );
+      const durableResponses = await Promise.all(
+        [1, 2].map(() =>
+          request(`/c/${durableToken}`, "POST", {
+            profile: createdProfile,
+            consent: true,
+          }),
+        ),
+      );
+      assert.deepEqual(
+        durableResponses.map((result) => result.status),
+        [201, 201],
+      );
+      const durableTags = await Promise.all(
+        durableResponses.map((result) => result.json()),
+      );
+      assert.notEqual(durableTags[0].tagToken, durableTags[1].tagToken);
+      assert.notEqual(durableTags[0].editToken, durableTags[1].editToken);
+      assert.equal((await request(`/c/${durableToken}`)).status, 200);
+      const inviteList = await run(directory, "bin/admin.js", ["list-invites"]);
+      assert.ok(
+        inviteList.stdout.includes(
+          `${durableId}\tdurable\tactive\texpires never`,
+        ),
+      );
+      assert.ok(!inviteList.stdout.includes(durableToken));
+      assert.ok(
+        durableTags.every(
+          (entry) => !inviteList.stdout.includes(entry.editToken),
+        ),
+      );
+      await assert.rejects(
+        run(directory, "bin/admin.js", ["revoke-invite", durableId]),
+      );
+      await assert.rejects(
+        run(directory, "bin/admin.js", [
+          "revoke-invite",
+          durableToken,
+          "--yes",
+        ]),
+      );
+      await assert.rejects(
+        run(directory, "bin/admin.js", [
+          "revoke-invite",
+          await hashSecret(randomToken(32)),
+          "--yes",
+        ]),
+      );
+      const beforeRevocation = await sql(
+        directory,
+        "SELECT * FROM tags ORDER BY token",
+      );
+      await run(directory, "bin/admin.js", [
+        "revoke-invite",
+        durableId,
+        "--yes",
+      ]);
+      // A form opened before revocation must not be able to submit afterward.
+      for (const method of ["GET", "HEAD", "POST"]) {
+        const revoked = await request(
+          `/c/${durableToken}`,
+          method,
+          method === "POST"
+            ? { profile: createdProfile, consent: true }
+            : undefined,
+        );
+        assert.equal(revoked.status, 410);
+        assert.equal(revoked.headers.get("cache-control"), "no-store");
+      }
+      assert.deepEqual(
+        await sql(directory, "SELECT * FROM tags ORDER BY token"),
+        beforeRevocation,
+      );
+      for (const durableTag of durableTags) {
+        assert.equal((await request(`/r/${durableTag.tagToken}`)).status, 200);
+        assert.equal((await request(`/w/${durableTag.tagToken}`)).status, 200);
+        const editable = await request(
+          `/m/${durableTag.tagToken}/data`,
+          "GET",
+          undefined,
+          durableTag.editToken,
+        );
+        assert.equal(editable.status, 200);
+        assert.deepEqual((await editable.json()).profile, createdProfile);
+      }
+      assert.equal(
+        (
+          await request(
+            `/m/${durableTags[0].tagToken}/data`,
+            "GET",
+            undefined,
+            durableTags[1].editToken,
+          )
+        ).status,
+        401,
+      );
+      assert.equal(
+        (
+          await request(
+            `/m/${durableTags[0].tagToken}/data`,
+            "PUT",
+            { profile: updated },
+            durableTags[0].editToken,
+          )
+        ).status,
+        200,
+      );
+      const revokedList = await run(directory, "bin/admin.js", [
+        "list-invites",
+      ]);
+      assert.ok(
+        revokedList.stdout.includes(`${durableId}\tdurable\trevoked\t`),
+      );
+      const unusedIssued = await run(directory, "bin/admin.js", [
+        "invite",
+        "--base-url",
+        base,
+      ]);
+      const unusedToken = unusedIssued.stdout.match(
+        /\/c\/([A-Za-z0-9_-]{43})/,
+      )[1];
+      await run(directory, "bin/admin.js", [
+        "revoke-invite",
+        await hashSecret(unusedToken),
+        "--yes",
+      ]);
+      assert.equal(
+        (
+          await request(`/c/${unusedToken}`, "POST", {
+            profile: createdProfile,
+            consent: true,
+          })
+        ).status,
+        410,
+      );
+      await verifySite(base, rider.token, { removedToken: tag.tagToken });
+      const verified = await run(
+        directory,
+        "scripts/verify.js",
+        ["--local", "--tag", second.token, "--removed-tag", removedToken],
+        {
+          CRASHTAP_BASE_URL: base,
+          CYCLESOS_BASE_URL: "https://legacy.example.com",
+        },
+      );
+      assert.match(verified.stdout, /Verified:/);
+      const legacyVerified = await run(
+        directory,
+        "scripts/verify.js",
+        ["--local", "--tag", second.token],
+        { CRASHTAP_BASE_URL: undefined, CYCLESOS_BASE_URL: base },
+      );
+      assert.match(legacyVerified.stdout, /Verified:/);
+      const css = await (await fetch(`${base}/assets/style.css`)).text();
+      assert.match(css, /prefers-color-scheme: dark/);
+      const image = await fetch(`${base}/assets/emergency-nfc.svg`);
+      assert.equal(image.status, 200);
+      assert.match(image.headers.get("content-type"), /^image\/svg\+xml/);
+      const svg = await image.text();
+      assert.ok(svg.includes("<path"));
+      assert.ok(
+        !/<(?:text|image|rect|mask|script)\b|\bstroke\s*=|\bfilter\s*=/.test(
+          svg,
+        ),
+      );
+    } finally {
+      if (child && child.exitCode === null) {
+        child.kill("SIGTERM");
+        await once(child, "exit");
+      }
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

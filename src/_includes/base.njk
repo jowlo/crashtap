@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+    <meta name="referrer" content="no-referrer">
+    <title>Emergency medical information</title>
+    <link rel="stylesheet" href="/assets/style.css">
+  </head>
+  <body>
+    <main>
+      <header class="banner">
+        <img class="emergency-symbol" src="/assets/emergency-nfc.svg" alt="Star of Life and NFC contactless symbol" width="140" height="80">
+        <p>Emergency medical information</p>
+        <p class="urgent">In an emergency, call your local emergency services first.</p>
+      </header>
+      {{ content | safe }}
+      <footer>
+        <p>Information supplied by the rider; it may be incomplete or out of date.</p>
+        <p>This tag does not call for help or share a location. Blood type must be confirmed by medical professionals.</p>
+        <p><a href="/r/{{ r.token }}/write">Write an NFC tag for this rider</a></p>
+      </footer>
+    </main>
+  </body>
+</html>
