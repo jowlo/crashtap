@@ -54,6 +54,17 @@ test("writer uses the escaped tag owner's name and puts writing before emergency
   assert.ok(html.includes(`<h1>${title}</h1>`));
   assert.equal((html.match(/<img\b/g) ?? []).length, 1);
   assert.ok(!html.includes(profile.notes));
+  assert.ok(html.includes('<div id="write-controls" hidden>'));
+  const guidance = html.indexOf('<div id="unsupported-browser"');
+  const warning = html.indexOf("Writing replaces existing tag contents.");
+  assert.ok(
+    html.indexOf('id="write-controls"') < warning && warning < guidance,
+  );
+  assert.ok(html.indexOf("Chrome on an NFC-enabled Android phone") > guidance);
+  assert.equal(
+    (html.match(/Chrome on an NFC-enabled Android phone/g) ?? []).length,
+    1,
+  );
   const writing = html.indexOf('id="write-tag"');
   const emergency = html.indexOf('id="rider-link"');
   const handoff = html.indexOf('<details id="phone-handoff"');
@@ -87,6 +98,8 @@ function writer({
     "write-tag",
     "cancel-write",
     "confirm-write",
+    "write-controls",
+    "unsupported-browser",
     "write-status",
     "rider-link",
     "tag-url",
@@ -97,7 +110,13 @@ function writer({
   ]) {
     elements.set(id, {
       disabled: ["write-tag", "confirm-write"].includes(id),
-      hidden: ["cancel-write", "rider-link", "phone-handoff"].includes(id),
+      hidden: [
+        "cancel-write",
+        "rider-link",
+        "phone-handoff",
+        "write-controls",
+        "unsupported-browser",
+      ].includes(id),
       checked: false,
       textContent: "",
       innerHTML: "",
@@ -220,7 +239,7 @@ test("local-only QR links explain how to open the writer from another device", (
   }
 });
 
-test("writer is unavailable on invalid URLs, insecure contexts and unsupported browsers", async () => {
+test("writer is unavailable on invalid URLs and insecure contexts without misleading browser guidance", async () => {
   let writes = 0;
   class Reader {
     write() {
@@ -234,15 +253,38 @@ test("writer is unavailable on invalid URLs, insecure contexts and unsupported b
     { Reader, path: `/w/${token}/extra` },
     { Reader, path: `/r/${token}/write` },
     { Reader, secure: false },
-    {},
   ]) {
     const page = writer(options);
     assert.equal(page.get("confirm-write").disabled, true);
     assert.equal(page.get("write-tag").disabled, true);
+    assert.equal(page.get("write-controls").hidden, true);
+    assert.equal(page.get("unsupported-browser").hidden, true);
+    assert.equal(page.get("write-status").hidden, false);
     assert.notEqual(page.get("write-status").textContent, "");
     await page.click("write-tag");
   }
   assert.equal(writes, 0);
+});
+
+test("unsupported browsers see guidance instead of writing controls, while links and phone handoff remain available", async () => {
+  for (const Reader of [undefined, class ReadOnlyNfcReader {}]) {
+    const page = writer({ Reader });
+    assert.equal(page.get("write-controls").hidden, true);
+    assert.equal(page.get("unsupported-browser").hidden, false);
+    assert.equal(page.get("write-status").hidden, true);
+    assert.equal(page.get("confirm-write").disabled, true);
+    assert.equal(page.get("write-tag").disabled, true);
+    assert.equal(page.get("rider-link").hidden, false);
+    assert.equal(page.get("rider-link").href, riderUrl);
+    assert.equal(page.get("phone-handoff").hidden, false);
+    assert.equal(
+      decodeSvg(page.get("writer-qr").innerHTML),
+      `https://ice.example.com/w/${token}`,
+    );
+    page.confirm();
+    await page.click("write-tag");
+    assert.equal(page.get("write-tag").disabled, true);
+  }
 });
 
 test("writes exactly one rider URL, only after confirmation, and resets after success", async () => {
@@ -261,6 +303,9 @@ test("writes exactly one rider URL, only after confirmation, and resets after su
     }
   }
   const page = writer({ Reader });
+  assert.equal(page.get("write-controls").hidden, false);
+  assert.equal(page.get("unsupported-browser").hidden, true);
+  assert.equal(page.get("write-status").hidden, false);
   assert.equal(page.get("tag-url").textContent, riderUrl);
   assert.equal(page.get("rider-link").href, riderUrl);
   await page.click("write-tag");

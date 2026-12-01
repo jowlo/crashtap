@@ -1,6 +1,8 @@
 const writeButton = document.getElementById("write-tag");
 const cancelButton = document.getElementById("cancel-write");
 const confirmation = document.getElementById("confirm-write");
+const writeControls = document.getElementById("write-controls");
+const unsupportedBrowser = document.getElementById("unsupported-browser");
 const status = document.getElementById("write-status");
 const riderLink = document.getElementById("rider-link");
 const tagUrl = document.getElementById("tag-url");
@@ -49,10 +51,15 @@ if (!token) {
   if (!window.isSecureContext) {
     status.textContent =
       "NFC writing requires HTTPS. Open the deployed rider page and follow its footer link.";
-  } else if (typeof window.NDEFReader !== "function") {
-    status.textContent =
-      "This browser does not support Web NFC. Use Chrome on an NFC-enabled Android phone, or an NFC-writing app to write the URL shown below.";
+  } else if (
+    typeof window.NDEFReader !== "function" ||
+    typeof window.NDEFReader.prototype?.write !== "function"
+  ) {
+    unsupportedBrowser.hidden = false;
+    status.textContent = "";
+    status.hidden = true;
   } else {
+    writeControls.hidden = false;
     confirmation.disabled = false;
     status.textContent =
       "Confirm replacement, then tap Write tag and allow NFC access. Hold the tag against the phone until writing finishes.";
