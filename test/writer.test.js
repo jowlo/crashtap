@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import jsQR from "jsqr";
+import worker from "../src/worker.js";
 
 const qrSource = await readFile(
   new URL("../node_modules/qrcode-generator/dist/qrcode.js", import.meta.url),
@@ -14,6 +15,65 @@ const source = await readFile(
 );
 const token = "AbCdEfGhIjKlMnOpQrStUw";
 const riderUrl = `https://ice.example.com/r/${token}`;
+
+test("writer uses the escaped tag owner's name and puts writing before emergency links and closed guidance", async () => {
+  const name = '<img src=x onerror="alert(1)"> & Test Rider';
+  const profile = {
+    name,
+    birthYear: 1990,
+    bloodType: "Unknown",
+    allergies: [],
+    medications: [],
+    conditions: [],
+    contacts: [],
+    notes: "Fictional additional medical notes",
+  };
+  const response = await worker.fetch(
+    new Request(riderUrl.replace("/r/", "/w/")),
+    {
+      DB: {
+        prepare() {
+          return {
+            bind() {
+              return {
+                async first() {
+                  return { profile_json: JSON.stringify(profile) };
+                },
+              };
+            },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  const title =
+    "Write an NFC tag for &lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; Test Rider";
+  assert.ok(html.includes(`<title>${title}</title>`));
+  assert.ok(html.includes(`<h1>${title}</h1>`));
+  assert.equal((html.match(/<img\b/g) ?? []).length, 1);
+  assert.ok(!html.includes(profile.notes));
+  const writing = html.indexOf('id="write-tag"');
+  const emergency = html.indexOf('id="rider-link"');
+  const handoff = html.indexOf('<details id="phone-handoff"');
+  const after = html.indexOf("<summary>After writing your tag</summary>");
+  assert.ok(
+    writing >= 0 &&
+      writing < emergency &&
+      emergency < handoff &&
+      handoff < after,
+  );
+  assert.ok(
+    html.includes(
+      "<summary>On your Computer? Continue on your phone!</summary>",
+    ),
+  );
+  const disclosures = [...html.matchAll(/<details\b([^>]*)>/g)];
+  assert.equal(disclosures.length, 2);
+  for (const [, attributes] of disclosures)
+    assert.doesNotMatch(attributes, /\bopen\b/);
+});
 
 function writer({
   Reader,

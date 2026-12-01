@@ -140,11 +140,12 @@ async function route(request, env) {
       .bind(token)
       .first();
     if (!tag) return notFound();
+    const profile = JSON.parse(tag.profile_json);
     return action === "r"
-      ? response(emergencyPage(JSON.parse(tag.profile_json), token), {
+      ? response(emergencyPage(profile, token), {
           cache: "private, max-age=600",
         })
-      : response(writerPage(), { scripts: true });
+      : response(writerPage(profile.name), { scripts: true });
   }
 
   const inviteRoute = pathname.match(/^\/c\/([A-Za-z0-9_-]{43})$/);

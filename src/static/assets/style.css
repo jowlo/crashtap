@@ -410,8 +410,11 @@ a {
   height: 1em;
   flex-shrink: 0;
 }
-.phone-handoff {
-  margin: 1.5rem 0;
+.writer-details summary {
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  font-weight: 700;
+  cursor: pointer;
 }
 .writer-qr {
   max-width: 15rem;
@@ -609,7 +612,8 @@ select:focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 4px;
 }
-.landing-faq summary:focus-visible {
+.landing-faq summary:focus-visible,
+.writer-details summary:focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 4px;
 }

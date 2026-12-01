@@ -57,8 +57,9 @@ and automatic system dark mode.
 Supported writable, NDEF-compatible tags: **NTAG213, NTAG215 and NTAG216**.
 
 The built-in writer requires **Chrome on an NFC-enabled Android phone**, NFC
-switched on and an HTTPS connection. Starting on a computer? Scan the writer
-page's QR code to continue on your phone.
+switched on and an HTTPS connection. Starting on a computer? Expand
+**On your Computer? Continue on your phone!** on the writer page, then scan its
+QR code to continue on your phone.
 
 Reading works in a normal browser on phones that support NFC web links,
 including compatible iPhones. Chrome on Android is needed for writing, not

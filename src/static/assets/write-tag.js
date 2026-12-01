@@ -51,7 +51,7 @@ if (!token) {
       "NFC writing requires HTTPS. Open the deployed rider page and follow its footer link.";
   } else if (typeof window.NDEFReader !== "function") {
     status.textContent =
-      "This browser does not support Web NFC. Use Chrome on an NFC-enabled Android phone, or an NFC-writing app to write the URL shown above.";
+      "This browser does not support Web NFC. Use Chrome on an NFC-enabled Android phone, or an NFC-writing app to write the URL shown below.";
   } else {
     confirmation.disabled = false;
     status.textContent =

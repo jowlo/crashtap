@@ -337,13 +337,23 @@ test("new profiles can be submitted without adding any contacts", async () => {
   assert.equal(browser.navigated(), `/m/${token}#${secret}`);
 });
 
-test("emergency cards have heading bars and decorative phone icons only for supplied contacts", () => {
+test("emergency contacts follow identity before medical details, with heading bars and phone icons", () => {
   for (const count of [0, 5]) {
     const contacts = Array.from({ length: count }, (_, index) => ({
       ...profile.contacts[0],
       name: `Contact ${index + 1}`,
     }));
     const html = emergencyPage({ ...profile, contacts }, token);
+    const headings = [
+      ...html.matchAll(/<header class="card-header"><h[12]>([^<]*)/g),
+    ].map((match) => match[1]);
+    assert.deepEqual(headings, [
+      profile.name,
+      ...(count ? ["Emergency contacts"] : []),
+      "Allergies",
+      "Medications",
+      "Medical conditions",
+    ]);
     assert.equal(
       (html.match(/class="card-header"/g) ?? []).length,
       count ? 5 : 4,

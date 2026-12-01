@@ -234,8 +234,9 @@ URL; the management script authenticates profile API calls with a bearer header.
 Only hashes of invite/edit secrets are stored in D1. Anyone holding a full edit
 link can change or delete that one profile; never write it to the NFC tag/QR.
 
-The `/w/<tagtoken>` writer includes a **Continue on your phone** QR code for
-desktop users. Scan it and open the same writer URL in Chrome on an NFC-enabled
+The `/w/<tagtoken>` writer includes a collapsed
+**On your Computer? Continue on your phone!** section for desktop users. Expand
+it, scan the QR code and open the same writer URL in Chrome on an NFC-enabled
 Android phone. QR generation runs locally using a self-hosted JavaScript library,
 not an external QR service. The code contains only the public writer URL, never
 the private edit credential. A copyable writer link is also available.
