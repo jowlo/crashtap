@@ -51,6 +51,19 @@ test("public chat previews use a generic icon without medical details or private
   }
 });
 
+test("landing demo links include the decryption key but no management access", () => {
+  const html = landingPage();
+  const demo = html.match(/<section id="demo"[^>]*>([\s\S]*?)<\/section>/)[1];
+  assert.deepEqual(
+    [...demo.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
+    [
+      "https://crashtap.cc/r/7kKx-preAdgp#9hsj-qpxLUFkMEMO_GguQw",
+      "https://crashtap.cc/w/7kKx-preAdgp#9hsj-qpxLUFkMEMO_GguQw",
+    ],
+  );
+  assert.doesNotMatch(html, /href="[^"]*\/m\/|[?&]k=/);
+});
+
 test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are accepted", async () => {
   const response = await worker.fetch(new Request("https://ice.example/"), {});
   assert.equal(response.status, 200);
