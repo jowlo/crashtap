@@ -20,6 +20,10 @@ try {
       new URL(`assets/${file}`, output),
     );
   }
+  await cp(
+    new URL("../LICENSE", import.meta.url),
+    new URL("assets/crashtap-LICENSE.txt", output),
+  );
   const icon = await readFile(new URL("../icon.svg", import.meta.url), "utf8");
   await writeFile(
     new URL("assets/favicon.svg", output),
@@ -36,6 +40,9 @@ try {
     platform: "browser",
     target: "es2020",
     minify: true,
+    banner: {
+      js: "/*! CrashTap original code: SPDX-License-Identifier: GPL-3.0-only; https://www.gnu.org/licenses/gpl-3.0.html */",
+    },
   });
   await build({
     entryPoints: [
@@ -46,6 +53,9 @@ try {
     platform: "browser",
     target: "es2020",
     minify: true,
+    banner: {
+      js: "/*! CrashTap original code: SPDX-License-Identifier: GPL-3.0-only; https://www.gnu.org/licenses/gpl-3.0.html */",
+    },
   });
   await cp(
     new URL("../node_modules/qrcode-generator/dist/qrcode.js", import.meta.url),

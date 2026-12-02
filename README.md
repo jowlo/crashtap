@@ -19,6 +19,20 @@ not retroactively protected by migration.
 [Visit CrashTap](https://crashtap.cc/) |
 [Cloudflare setup guide](docs/cloudflare-setup.md)
 
+## License
+
+CrashTap's original code is licensed under
+[GNU General Public License version 3](LICENSE) (`GPL-3.0-only`).
+Commercial use is permitted. When distributing modified versions, provide
+the corresponding source under GPLv3 and preserve the required notices.
+When distributing built browser assets, also provide their corresponding
+source, build scripts and dependency information. Merely hosting a modified
+server does not, by itself, require publishing its source.
+
+Optional donations to support CrashTap do not change the license.
+Third-party dependencies, fonts and icons retain their respective licenses;
+this code license does not apply to users' profile data.
+
 ## How it works
 
 1. **Create your page.** Open an invitation link, choose what to share and save

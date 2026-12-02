@@ -76,6 +76,13 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
   );
   const html = await response.text();
   assert.ok(html.includes('class="landing-page"'));
+  assert.ok(html.includes("Open-source NFC emergency information"));
+  assert.ok(
+    html.includes(
+      '<a href="/assets/crashtap-LICENSE.txt">GNU General Public License version 3</a>',
+    ),
+  );
+  assert.doesNotMatch(html, /PolyForm|Non-commercial/i);
   assert.ok(
     html.includes("End-to-end encryption protects your profile details"),
   );

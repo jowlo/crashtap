@@ -475,3 +475,4 @@ async function initialize() {
 
 window.addEventListener?.("hashchange", () => window.location.reload());
 initialize();
+/* CrashTap original code: SPDX-License-Identifier: GPL-3.0-only; https://www.gnu.org/licenses/gpl-3.0.html */
