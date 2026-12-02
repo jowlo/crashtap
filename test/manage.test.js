@@ -53,6 +53,10 @@ test("public chat previews use a generic icon without medical details or private
 
 test("landing demo links include the decryption key but no management access", () => {
   const html = landingPage();
+  assert.ok(
+    html.indexOf('<section id="how-it-works"') <
+      html.indexOf('<section id="demo"'),
+  );
   const demo = html.match(/<section id="demo"[^>]*>([\s\S]*?)<\/section>/)[1];
   assert.deepEqual(
     [...demo.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
@@ -76,6 +80,18 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
     html.includes("End-to-end encryption protects your profile details"),
   );
   assert.ok(html.includes("No location tracking or analytics."));
+  assert.ok(html.includes("a free project hosted on Cloudflare"));
+  assert.ok(
+    html.includes(
+      "availability and functionality are not guaranteed, now or forever",
+    ),
+  );
+  assert.ok(html.includes("Check your tags every couple of months."));
+  assert.ok(
+    html.includes(
+      "Scan each of your own tags and confirm that the online service still opens and displays your emergency information correctly.",
+    ),
+  );
   assert.ok(!html.includes("plain, readable HTML"));
   assert.match(
     html,
