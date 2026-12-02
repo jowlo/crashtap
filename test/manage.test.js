@@ -83,6 +83,15 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
   assert.ok(html.includes("a free project hosted on Cloudflare"));
   assert.ok(
     html.includes(
+      '<a href="https://ko-fi.com/I5K62BOXTQ" rel="noreferrer">Support CrashTap on Ko-fi</a>',
+    ),
+  );
+  assert.ok(
+    html.includes("Optional contributions help cover the domain renewal."),
+  );
+  assert.ok(!html.includes("storage.ko-fi.com"));
+  assert.ok(
+    html.includes(
       "availability and functionality are not guaranteed, now or forever",
     ),
   );
