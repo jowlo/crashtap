@@ -63,6 +63,8 @@ Raw HTML is escaped and images are not loaded.
 - **Browser-encrypted profiles.** Reading encrypted profiles requires JavaScript,
   internet access and the complete keyed link, but no cookies or login.
   There are no advertising or analytics scripts.
+- **Privacy, not tracking.** No location tracking or analytics. Browser scripts
+  handle end-to-end encryption and tag tools, not advertising or user tracking.
 - **Self-hosted assets.** Fonts, styles, icons and the phone-handoff QR generator
   are served by the site itself, not third-party services.
 - **A small stack.** Cloudflare Workers renders the pages; D1 stores profiles

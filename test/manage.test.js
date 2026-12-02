@@ -59,6 +59,11 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
   );
   const html = await response.text();
   assert.ok(html.includes('class="landing-page"'));
+  assert.ok(
+    html.includes("End-to-end encryption protects your profile details"),
+  );
+  assert.ok(html.includes("No location tracking or analytics."));
+  assert.ok(!html.includes("plain, readable HTML"));
   assert.match(
     html,
     /<header class="site-header">\s*<a class="brand" href="\/" aria-label="CrashTap home"><span class="brand-icon" aria-hidden="true"><\/span><span class="brand-name">CrashTap<\/span><\/a>/,
