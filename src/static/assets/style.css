@@ -504,13 +504,16 @@ footer p + p {
   gap: 0.5rem;
   flex-shrink: 0;
 }
-.ko-fi-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
+.ko-fi-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+  background-color: currentColor;
+  -webkit-mask: url("/assets/kofi.svg") center / contain no-repeat;
+  mask: url("/assets/kofi.svg") center / contain no-repeat;
 }
-.repository-link {
+.repository-link,
+.ko-fi-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -519,7 +522,8 @@ footer p + p {
   height: 2.75rem;
   color: var(--muted);
 }
-.repository-link:hover {
+.repository-link:hover,
+.ko-fi-link:hover {
   color: var(--foreground);
 }
 fieldset {
