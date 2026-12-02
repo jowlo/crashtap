@@ -229,7 +229,7 @@ test(
       assert.equal((html.match(/<img\b/g) ?? []).length, 0);
       assert.match(
         html,
-        /<header class="site-header">\s*<a class="brand" href="\/" aria-label="CrashTap home"><span class="brand-icon" aria-hidden="true"><\/span><\/a>\s*<p class="eyebrow">Emergency medical information<\/p>/,
+        /<header class="site-header">\s*<a class="brand" href="\/" aria-label="CrashTap home"><span class="brand-icon" aria-hidden="true"><\/span><\/a>\s*<p class="eyebrow"><span>Emergency<\/span> <span>medical information<\/span><\/p>/,
       );
       assert.ok(!html.includes('class="brand-name"'));
       assert.equal((html.match(/href="tel:/g) ?? []).length, 2);

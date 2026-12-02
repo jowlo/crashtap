@@ -265,6 +265,17 @@ main {
   width: 2.4rem;
   height: 2.4rem;
 }
+.emergency-page .site-header {
+  flex-wrap: nowrap;
+}
+.emergency-page .brand {
+  flex-shrink: 0;
+}
+@media (max-width: 30rem) {
+  .emergency-page .site-header .eyebrow span {
+    display: block;
+  }
+}
 .eyebrow {
   font-size: 0.75rem;
   font-weight: 700;
