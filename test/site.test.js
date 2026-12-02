@@ -983,6 +983,20 @@ test(
       assert.match(legacyVerified.stdout, /Verified:/);
       const css = await (await fetch(`${base}/assets/style.css`)).text();
       assert.match(css, /prefers-color-scheme: dark/);
+      assert.match(
+        await (await fetch(base)).text(),
+        /rel="icon" type="image\/svg\+xml" href="\/assets\/favicon\.svg\?v=red"/,
+      );
+      const favicon = await fetch(`${base}/assets/favicon.svg?v=red`);
+      assert.equal(favicon.status, 200);
+      assert.match(favicon.headers.get("content-type"), /^image\/svg\+xml/);
+      assert.equal(
+        await favicon.text(),
+        (await readFile(join(root, "icon.svg"), "utf8")).replace(
+          "<svg ",
+          '<svg fill="#d45757" ',
+        ),
+      );
       for (const file of ["icon.svg", "icon-text-path.svg"]) {
         const image = await fetch(`${base}/assets/${file}`);
         assert.equal(image.status, 200);
