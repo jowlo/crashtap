@@ -331,7 +331,7 @@ test("creation submits only consented profile fields and retains the returned ed
     browser.get(name).value = profile[name].join("\n");
   }
   profile.contacts.forEach((contact, index) => {
-    browser.get("add-contact").listeners.click();
+    if (index > 0) browser.get("add-contact").listeners.click();
     for (const name of ["name", "relationship", "phone"])
       browser.get(`contact-${index + 1}-${name}`).value = contact[name];
   });
@@ -355,6 +355,7 @@ test("signup needs no backup acknowledgment and sends only ciphertext; encrypted
 
   assert.equal(creating.get("key-backup-confirmed"), undefined);
   assert.equal(creating.get("download-key").disabled, true);
+  creating.get("contacts").children[0].children.at(-1).listeners.click();
   for (const name of ["name", "birthYear", "bloodType"])
     creating.get(name).value = String(profile[name]);
   creating.get("consent").checked = true;
@@ -418,13 +419,22 @@ test("key backups contain the full private management URL and leave the status u
   }
 });
 
-test("profile forms put key guidance in a card and the sharing warning below identity", () => {
+test("profile forms put the key card before saving and the sharing warning directly under Identity", () => {
   for (const mode of ["create", "manage"]) {
     const html = managementPage(mode);
     assert.match(
       html,
       /<section id="encryption-panel" class="key-card" aria-labelledby="encryption-title">/,
     );
+    assert.match(
+      html,
+      /id="encryption-panel"[\s\S]*?<\/section>\s*<div class="actions"><button id="save-profile"/,
+    );
+    assert.match(
+      html,
+      /<section><h2>Identity<\/h2>\s*<p class="notice">Anyone with a complete working link/,
+    );
+    assert.ok(html.includes(">Add another emergency contact</button>"));
     assert.ok(html.includes("Every complete working link"));
     assert.ok(html.includes("Anyone holding one of these links can read"));
     assert.ok(
@@ -450,7 +460,8 @@ test("medical switches default off and disabled drafts are excluded from signup"
   for (const name of ["allergies", "medications", "conditions", "notes"]) {
     assert.equal(browser.get(`${name}-enabled`).checked, false);
     assert.equal(browser.get(`${name}-enabled`).disabled, false);
-    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).disabled, false);
+    assert.equal(browser.get(name).readOnly, true);
     assert.equal(browser.get(name).required, false);
     browser.get(name).value = "Disabled draft must not be published";
   }
@@ -474,13 +485,17 @@ test("medical switches default off and disabled drafts are excluded from signup"
     "insuranceProvider",
     "carePreferences",
   ]) {
-    assert.equal(browser.get(name).disabled, true);
+    assert.equal(
+      browser.get(name).disabled,
+      ["eyeColor", "heightCm", "weightKg"].includes(name),
+    );
     assert.equal(browser.get(name).required, false);
     browser.get(name).value = "Disabled draft must not be published";
   }
   for (const name of ["name", "birthYear", "bloodType"])
     browser.get(name).value = String(profile[name]);
   browser.get("consent").checked = true;
+  browser.get("contacts").children[0].children.at(-1).listeners.click();
   await browser.submit();
   const submitted = browser.calls[0].plaintext.profile;
   assert.deepEqual(submitted, {
@@ -570,7 +585,8 @@ test("each additional medical switch removes only its own field and preserves it
     assert.equal(browser.get(`${name}-enabled`).checked, true);
     browser.get(`${name}-enabled`).checked = false;
     browser.get(`${name}-enabled`).listeners.change();
-    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).disabled, false);
+    assert.equal(browser.get(name).readOnly, true);
     assert.equal(browser.get(name).value, draft);
     await browser.submit();
     const remaining = Object.fromEntries(
@@ -678,7 +694,8 @@ test("editing restores enabled medical fields and notes; disabling excludes data
   });
   for (const name of ["allergies", "conditions"]) {
     assert.equal(browser.get(`${name}-enabled`).checked, false);
-    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).disabled, false);
+    assert.equal(browser.get(name).readOnly, true);
   }
   for (const name of ["medications", "notes"]) {
     assert.equal(browser.get(`${name}-enabled`).checked, true);
@@ -686,7 +703,8 @@ test("editing restores enabled medical fields and notes; disabling excludes data
     assert.equal(browser.get(name).required, true);
     browser.get(`${name}-enabled`).checked = false;
     browser.get(`${name}-enabled`).listeners.change();
-    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).disabled, false);
+    assert.equal(browser.get(name).readOnly, true);
     assert.equal(browser.get(name).required, false);
   }
   assert.equal(browser.get("notes").value, notes);
@@ -751,12 +769,62 @@ test("contacts can be added up to five, removed without mixing fields, and saved
   assert.deepEqual(browser.calls[2].plaintext.profile.contacts, []);
 });
 
-test("new profiles can be submitted without adding any contacts", async () => {
+test("clicking an inactive medical text field enables only that field and retains its draft", async () => {
+  const browser = await page();
+  for (const name of [
+    "allergies",
+    "medications",
+    "conditions",
+    "implants",
+    "medicalHistory",
+    "insuranceProvider",
+    "carePreferences",
+    "notes",
+  ]) {
+    const toggle = browser.get(`${name}-enabled`);
+    toggle.checked = false;
+    toggle.listeners.change();
+    const field = browser.get(name);
+    field.value = "Saved draft";
+    assert.equal(field.readOnly, true);
+    const before = browser.get("insuranceProvider-enabled").checked;
+    field.listeners.click();
+    assert.equal(toggle.checked, true);
+    assert.equal(field.readOnly, false);
+    assert.equal(field.value, "Saved draft");
+    if (name !== "insuranceProvider")
+      assert.equal(browser.get("insuranceProvider-enabled").checked, before);
+  }
+});
+
+test("clicks cannot enable medical fields while saving or before authentication", async () => {
+  const browser = await page({ replies: [{ profile }, { ok: true }] });
+  const saving = browser.submit();
+  assert.equal(browser.get("profile-fields").disabled, true);
+  browser.get("insuranceProvider").listeners.click();
+  assert.equal(browser.get("insuranceProvider-enabled").checked, false);
+  await saving;
+  const missing = await page({ hash: "" });
+  missing.get("notes").listeners.click();
+  assert.equal(missing.get("notes-enabled").checked, false);
+  assert.equal(missing.get("notes").disabled, true);
+});
+
+test("new profiles start with an expanded removable contact and can be submitted with none", async () => {
   const browser = await page({
     mode: "create",
     hash: "",
     replies: [{ tagToken: token, editToken: secret }],
   });
+  assert.equal(browser.get("contacts").children.length, 1);
+  for (const name of ["name", "relationship", "phone"]) {
+    assert.equal(browser.get(`contact-1-${name}`).disabled, false);
+    assert.equal(browser.get(`contact-1-${name}`).required, true);
+  }
+  const remove = browser.get("contacts").children[0].children.at(-1);
+  assert.equal(remove.textContent, "Remove this contact");
+  remove.listeners.click();
+  assert.equal(browser.get("contacts").children.length, 0);
   for (const name of ["name", "birthYear", "bloodType"])
     browser.get(name).value = String(profile[name]);
   for (const name of ["allergies", "medications", "conditions"])
@@ -906,7 +974,8 @@ test("management loads/saves/deletes only its tag using the authorization header
   assert.equal(browser.get("name").value, profile.name);
   assert.equal(browser.get("profile-fields").disabled, false);
   assert.equal(browser.get("notes-enabled").checked, false);
-  assert.equal(browser.get("notes").disabled, true);
+  assert.equal(browser.get("notes").disabled, false);
+  assert.equal(browser.get("notes").readOnly, true);
   assert.equal(browser.get("medications-enabled").checked, true);
   browser.get("name").value = "Changed Rider";
   await browser.submit();

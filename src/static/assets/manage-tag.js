@@ -48,7 +48,9 @@ function controls() {
   for (const name of optionalFields) {
     const enabled = input(`${name}-enabled`);
     enabled.disabled = fields.disabled;
-    input(name).disabled = fields.disabled || !enabled.checked;
+    input(name).disabled = fields.disabled;
+    input(name).readOnly = !enabled.checked;
+    input(name).tabIndex = enabled.checked ? 0 : -1;
     input(name).required = enabled.checked && !detailFields.includes(name);
   }
   const physicalEnabled = input("physical-traits-enabled");
@@ -98,7 +100,7 @@ function addContact(values = { name: "", relationship: "", phone: "" }) {
   const removeButton = document.createElement("button");
   removeButton.type = "button";
   removeButton.className = "secondary";
-  removeButton.textContent = "Remove contact";
+  removeButton.textContent = "Remove this contact";
   group.append(removeButton);
   const contact = { group, legend, removeButton, inputs };
   contacts.push(contact);
@@ -128,7 +130,7 @@ function renumberContacts() {
     contact.legend.textContent = `Emergency contact ${index + 1}`;
     contact.removeButton.setAttribute(
       "aria-label",
-      `Remove emergency contact ${index + 1}`,
+      `Remove this contact: emergency contact ${index + 1}`,
     );
   });
 }
@@ -180,6 +182,13 @@ function input(name) {
 }
 
 for (const name of optionalFields) {
+  input(name).addEventListener("click", () => {
+    if (busy || !loaded || deleted || fields.disabled) return;
+    if (!input(`${name}-enabled`).checked) {
+      input(`${name}-enabled`).checked = true;
+      controls();
+    }
+  });
   input(`${name}-enabled`).addEventListener("change", () => {
     controls();
     if (input(`${name}-enabled`).checked) input(name).focus();
@@ -360,6 +369,7 @@ async function initialize() {
   });
   if (creating) {
     form.hidden = false;
+    addContact();
     controls();
     message(
       "Complete your medical profile and any contacts you choose to add, then create your tag. You will receive a private edit link to save.",

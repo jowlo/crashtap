@@ -397,13 +397,19 @@ footer {
 }
 .key-card {
   margin-top: 1.5rem;
-  padding: 1.25rem;
+  margin-bottom: 1.5rem;
+  padding: 2rem 1.25rem 1.25rem;
   border: 1px solid var(--line);
   border-radius: 0.4rem;
   background: var(--surface);
 }
 .key-card p {
   margin-bottom: 1rem;
+}
+.medical-field input[readonly],
+.medical-field textarea[readonly] {
+  opacity: 0.55;
+  cursor: text;
 }
 .facts {
   margin: 0;

@@ -1035,6 +1035,54 @@ test(
       await signup.locator("#birthYear").fill("1991");
       assert.equal(await signup.locator("#download-key").isDisabled(), true);
       assert.equal(await signup.locator("#key-backup-confirmed").count(), 0);
+      assert.equal(await signup.locator("#contact-1-name").isVisible(), true);
+      assert.equal(
+        await signup.locator("#add-contact").innerText(),
+        "Add another emergency contact",
+      );
+      await signup
+        .locator("#contacts")
+        .getByRole("button", {
+          name: "Remove this contact: emergency contact 1",
+          exact: true,
+        })
+        .click();
+      assert.equal(
+        await signup.locator("#contacts .contact-fields").count(),
+        0,
+      );
+      assert.equal(
+        await signup.locator("#allergies").getAttribute("readonly"),
+        "",
+      );
+      await signup.locator("#allergies").click();
+      assert.equal(
+        await signup.locator("#allergies-enabled").isChecked(),
+        true,
+      );
+      assert.equal(
+        await signup.locator("#allergies").getAttribute("readonly"),
+        null,
+      );
+      await signup.locator("#allergies-enabled").uncheck();
+      const cardLayout = await signup.evaluate(() => {
+        const card = document.getElementById("encryption-panel");
+        const heading = document.getElementById("encryption-title");
+        return {
+          beforeSave: card.nextElementSibling.contains(
+            document.getElementById("save-profile"),
+          ),
+          topSpacing:
+            heading.getBoundingClientRect().top -
+            card.getBoundingClientRect().top,
+          belowIdentity:
+            document.querySelector("p.notice").previousElementSibling
+              .textContent === "Identity",
+        };
+      });
+      assert.equal(cardLayout.beforeSave, true);
+      assert.equal(cardLayout.belowIdentity, true);
+      assert.ok(cardLayout.topSpacing >= 30);
       await signup.locator("#consent").check();
       await signup.locator("#save-profile").click();
       await signup.waitForURL(/\/m\/[A-Za-z0-9_-]{12}\?k=/);
