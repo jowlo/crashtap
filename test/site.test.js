@@ -1064,7 +1064,29 @@ test(
         await signup.locator("#allergies").getAttribute("readonly"),
         null,
       );
+      await signup.locator("#birthYear").focus();
+      assert.equal(
+        await signup.locator("#allergies-enabled").isChecked(),
+        false,
+      );
+      assert.notEqual(
+        await signup.locator("#allergies").getAttribute("readonly"),
+        null,
+      );
+      await signup.locator("#allergies").click();
       await signup.locator("#allergies-enabled").uncheck();
+      assert.equal(
+        await signup.locator("#allergies-enabled").isChecked(),
+        false,
+      );
+      await signup.locator("#insuranceProvider").click();
+      await signup.locator("#insuranceProvider").fill("Example provider");
+      await signup.locator("#birthYear").focus();
+      assert.equal(
+        await signup.locator("#insuranceProvider-enabled").isChecked(),
+        true,
+      );
+      await signup.locator("#insuranceProvider-enabled").uncheck();
       const cardLayout = await signup.evaluate(() => {
         const card = document.getElementById("encryption-panel");
         const heading = document.getElementById("encryption-title");
@@ -1078,11 +1100,18 @@ test(
           belowIdentity:
             document.querySelector("p.notice").previousElementSibling
               .textContent === "Identity",
+          identitySpacing:
+            document
+              .querySelector(".profile-identity h2")
+              .getBoundingClientRect().top -
+            document.querySelector(".profile-identity").getBoundingClientRect()
+              .top,
         };
       });
       assert.equal(cardLayout.beforeSave, true);
       assert.equal(cardLayout.belowIdentity, true);
       assert.ok(cardLayout.topSpacing >= 30);
+      assert.ok(cardLayout.identitySpacing >= 45);
       await signup.locator("#consent").check();
       await signup.locator("#save-profile").click();
       await signup.waitForURL(/\/m\/[A-Za-z0-9_-]{12}\?k=/);

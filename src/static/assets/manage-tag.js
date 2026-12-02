@@ -181,6 +181,17 @@ function input(name) {
   return document.getElementById(name);
 }
 
+let switchPointerField;
+
+function disableEmptyField(name) {
+  if (busy || !loaded || deleted || fields.disabled) return;
+  const enabled = input(`${name}-enabled`);
+  if (enabled.checked && input(name).value.trim() === "") {
+    enabled.checked = false;
+    controls();
+  }
+}
+
 for (const name of optionalFields) {
   input(name).addEventListener("click", () => {
     if (busy || !loaded || deleted || fields.disabled) return;
@@ -189,11 +200,30 @@ for (const name of optionalFields) {
       controls();
     }
   });
+  input(name).addEventListener("blur", () => {
+    // Let a switch click finish before changing its checked state.
+    if (switchPointerField !== name) disableEmptyField(name);
+  });
+  input(`${name}-enabled`).addEventListener("pointerdown", () => {
+    switchPointerField = name;
+  });
   input(`${name}-enabled`).addEventListener("change", () => {
     controls();
     if (input(`${name}-enabled`).checked) input(name).focus();
   });
 }
+
+function finishSwitchInteraction() {
+  const name = switchPointerField;
+  switchPointerField = undefined;
+  if (name)
+    setTimeout(() => {
+      if (document.activeElement !== input(name)) disableEmptyField(name);
+    }, 0);
+}
+
+window.addEventListener?.("pointerup", finishSwitchInteraction);
+window.addEventListener?.("pointercancel", finishSwitchInteraction);
 input("physical-traits-enabled").addEventListener("change", () => {
   controls();
   if (input("physical-traits-enabled").checked) input("eyeColor").focus();

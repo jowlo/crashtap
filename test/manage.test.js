@@ -432,7 +432,7 @@ test("profile forms put the key card before saving and the sharing warning direc
     );
     assert.match(
       html,
-      /<section><h2>Identity<\/h2>\s*<p class="notice">Anyone with a complete working link/,
+      /<section class="profile-identity"><h2>Identity<\/h2>\s*<p class="notice">Anyone with a complete working link/,
     );
     assert.ok(html.includes(">Add another emergency contact</button>"));
     assert.ok(html.includes("Every complete working link"));
@@ -792,17 +792,41 @@ test("clicking an inactive medical text field enables only that field and retain
     assert.equal(toggle.checked, true);
     assert.equal(field.readOnly, false);
     assert.equal(field.value, "Saved draft");
+    field.listeners.blur();
+    assert.equal(toggle.checked, true);
     if (name !== "insuranceProvider")
       assert.equal(browser.get("insuranceProvider-enabled").checked, before);
   }
 });
 
+test("empty and whitespace-only optional fields switch off on blur without affecting other entries", async () => {
+  const browser = await page();
+  for (const [name, value] of [
+    ["allergies", ""],
+    ["notes", " \n\t "],
+    ["insuranceProvider", "   "],
+  ]) {
+    const field = browser.get(name);
+    field.listeners.click();
+    field.value = value;
+    const other = browser.get("medications-enabled").checked;
+    field.listeners.blur();
+    assert.equal(browser.get(`${name}-enabled`).checked, false);
+    assert.equal(field.readOnly, true);
+    assert.equal(field.required, false);
+    assert.equal(browser.get("medications-enabled").checked, other);
+  }
+});
+
 test("clicks cannot enable medical fields while saving or before authentication", async () => {
   const browser = await page({ replies: [{ profile }, { ok: true }] });
+  browser.get("medications").value = "";
   const saving = browser.submit();
   assert.equal(browser.get("profile-fields").disabled, true);
   browser.get("insuranceProvider").listeners.click();
   assert.equal(browser.get("insuranceProvider-enabled").checked, false);
+  browser.get("medications").listeners.blur();
+  assert.equal(browser.get("medications-enabled").checked, true);
   await saving;
   const missing = await page({ hash: "" });
   missing.get("notes").listeners.click();
