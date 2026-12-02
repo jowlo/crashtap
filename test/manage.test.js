@@ -4,6 +4,8 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { emergencyPage, landingPage, managementPage } from "../lib/render.js";
 import worker from "../src/worker.js";
+import * as profileCrypto from "../src/browser/crypto.js";
+const testKey = profileCrypto.generateKey();
 
 const source = await readFile(
   new URL("../src/static/assets/manage-tag.js", import.meta.url),
@@ -57,6 +59,11 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
   );
   const html = await response.text();
   assert.ok(html.includes('class="landing-page"'));
+  assert.ok(
+    html.includes("End-to-end encryption protects your profile details"),
+  );
+  assert.ok(html.includes("No location tracking or analytics."));
+  assert.ok(!html.includes("plain, readable HTML"));
   assert.match(
     html,
     /<header class="site-header">\s*<a class="brand" href="\/" aria-label="CrashTap home"><span class="brand-icon" aria-hidden="true"><\/span><span class="brand-name">CrashTap<\/span><\/a>/,
@@ -123,6 +130,7 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
 async function page({
   mode = "manage",
   hash = `#${secret}`,
+  search = "",
   replies = [{ profile }],
 } = {}) {
   const html = managementPage(mode);
@@ -181,6 +189,7 @@ async function page({
   let copied;
   const path = mode === "create" ? `/c/${"i".repeat(43)}` : `/m/${token}`;
   await runInNewContext(source, {
+    CrashTapCrypto: { ...profileCrypto, generateKey: () => testKey },
     document: {
       getElementById: (id) => elements.get(id),
       createElement: element,
@@ -190,6 +199,7 @@ async function page({
         pathname: path,
         origin: "https://ice.example",
         hash,
+        search,
         replace(value) {
           navigated = value;
         },
@@ -204,7 +214,20 @@ async function page({
     },
     AbortSignal,
     fetch: async (url, options) => {
-      calls.push({ url, options });
+      const body = options.body ? JSON.parse(options.body) : undefined;
+      calls.push({
+        url,
+        options,
+        plaintext: body
+          ? {
+              ...body,
+              profile: await profileCrypto.decryptProfile(
+                body.profile,
+                testKey,
+              ),
+            }
+          : undefined,
+      });
       const reply = replies.shift();
       if (reply instanceof Error) throw reply;
       return new Response(JSON.stringify(reply?.body ?? reply), {
@@ -213,6 +236,7 @@ async function page({
       });
     },
   });
+  elements.get("key-backup-confirmed").checked = true;
   return {
     get: (id) => elements.get(id),
     calls,
@@ -244,15 +268,59 @@ test("creation submits only consented profile fields and retains the returned ed
   });
   browser.get("consent").checked = true;
   await browser.submit();
-  assert.deepEqual(JSON.parse(browser.calls[0].options.body), {
+  assert.deepEqual(browser.calls[0].plaintext, {
     profile,
     consent: true,
   });
   assert.equal(browser.calls[0].options.credentials, "omit");
   assert.equal(browser.calls[0].options.headers.Authorization, undefined);
-  assert.equal(browser.navigated(), `/m/${token}#${secret}`);
+  assert.equal(browser.navigated(), `/m/${token}?k=${secret}#${testKey}`);
 });
 
+test("signup requires a key backup and sends only ciphertext; encrypted editing requires the same key", async () => {
+  const creating = await page({
+    mode: "create",
+    hash: "",
+    replies: [{ tagToken: token, editToken: secret }],
+  });
+
+  creating.get("key-backup-confirmed").checked = false;
+  await creating.submit();
+  assert.equal(creating.calls.length, 0);
+  assert.match(
+    creating.get("form-status").textContent,
+    /decryption-key backup/,
+  );
+  const encrypted = await profileCrypto.encryptProfile(profile, testKey);
+  const editing = await page({
+    hash: `#${testKey}`,
+    search: `?k=${secret}`,
+    replies: [{ profile: encrypted }, { ok: true }],
+  });
+  assert.equal(editing.get("profile-fields").disabled, false);
+  assert.equal(editing.get("name").value, profile.name);
+  assert.equal(editing.get("public-link").href, `/r/${token}#${testKey}`);
+  assert.equal(editing.get("writer-link").href, `/w/${token}#${testKey}`);
+  await editing.submit();
+  const body = editing.calls[1].options.body;
+  assert.ok(!body.includes(profile.name));
+  assert.ok(!body.includes(testKey));
+  assert.deepEqual(editing.calls[1].plaintext.profile, profile);
+  for (const credentials of [
+    { hash: `#${secret}` },
+    { hash: `#${profileCrypto.generateKey()}`, search: `?k=${secret}` },
+  ]) {
+    const invalid = await page({
+      ...credentials,
+      replies: [{ profile: encrypted }],
+    });
+    assert.equal(invalid.get("profile-fields").disabled, true);
+    assert.match(
+      invalid.get("form-status").textContent,
+      /decryption key|decrypted/,
+    );
+  }
+});
 test("medical switches default off and disabled drafts are excluded from signup", async () => {
   const browser = await page({
     mode: "create",
@@ -294,7 +362,7 @@ test("medical switches default off and disabled drafts are excluded from signup"
     browser.get(name).value = String(profile[name]);
   browser.get("consent").checked = true;
   await browser.submit();
-  const submitted = JSON.parse(browser.calls[0].options.body).profile;
+  const submitted = browser.calls[0].plaintext.profile;
   assert.deepEqual(submitted, {
     ...profile,
     allergies: [],
@@ -328,7 +396,7 @@ test("physical traits restore as one group without disabling independent medical
     assert.equal(browser.get(name).disabled, false);
   assert.equal(browser.get("implants").value, "Pacemaker\nHip replacement");
   await browser.submit();
-  assert.deepEqual(JSON.parse(browser.calls[1].options.body).profile, {
+  assert.deepEqual(browser.calls[1].plaintext.profile, {
     ...profile,
     ...details,
   });
@@ -341,7 +409,7 @@ test("physical traits restore as one group without disabling independent medical
   assert.equal(browser.get("medicalHistory-enabled").checked, true);
   await browser.submit();
   const { eyeColor, heightCm, weightKg, ...medicalDetails } = details;
-  assert.deepEqual(JSON.parse(browser.calls[2].options.body).profile, {
+  assert.deepEqual(browser.calls[2].plaintext.profile, {
     ...profile,
     ...medicalDetails,
   });
@@ -350,7 +418,7 @@ test("physical traits restore as one group without disabling independent medical
   browser.get("heightCm").value = "";
   await browser.submit();
   const { heightCm: omittedHeight, ...remaining } = details;
-  assert.deepEqual(JSON.parse(browser.calls[3].options.body).profile, {
+  assert.deepEqual(browser.calls[3].plaintext.profile, {
     ...profile,
     ...remaining,
   });
@@ -388,7 +456,7 @@ test("each additional medical switch removes only its own field and preserves it
     const remaining = Object.fromEntries(
       Object.entries(details).filter(([field]) => field !== name),
     );
-    assert.deepEqual(JSON.parse(browser.calls[1].options.body).profile, {
+    assert.deepEqual(browser.calls[1].plaintext.profile, {
       ...profile,
       ...remaining,
     });
@@ -397,7 +465,7 @@ test("each additional medical switch removes only its own field and preserves it
     assert.equal(browser.get(name).disabled, false);
     assert.equal(browser.get(name).value, draft);
     await browser.submit();
-    assert.deepEqual(JSON.parse(browser.calls[2].options.body).profile, {
+    assert.deepEqual(browser.calls[2].plaintext.profile, {
       ...profile,
       ...details,
     });
@@ -512,7 +580,7 @@ test("editing restores enabled medical fields and notes; disabling excludes data
   assert.equal(browser.get("allergies").focused, true);
   browser.get("allergies").value = "Penicillin";
   await browser.submit();
-  const submitted = JSON.parse(browser.calls[1].options.body).profile;
+  const submitted = browser.calls[1].plaintext.profile;
   assert.deepEqual(submitted, {
     ...profile,
     allergies: ["Penicillin"],
@@ -524,7 +592,7 @@ test("editing restores enabled medical fields and notes; disabling excludes data
   assert.equal(browser.get("notes").disabled, false);
   assert.equal(browser.get("notes").value, notes);
   await browser.submit();
-  assert.deepEqual(JSON.parse(browser.calls[2].options.body).profile, {
+  assert.deepEqual(browser.calls[2].plaintext.profile, {
     ...submitted,
     notes,
   });
@@ -545,7 +613,7 @@ test("contacts can be added up to five, removed without mixing fields, and saved
   browser.get("add-contact").listeners.click();
   assert.equal(browser.get("contacts").children.length, 5);
   await browser.submit();
-  const saved = JSON.parse(browser.calls[1].options.body).profile.contacts;
+  const saved = browser.calls[1].plaintext.profile.contacts;
   assert.equal(saved.length, 5);
   assert.deepEqual(saved.slice(0, 2), profile.contacts);
   const first = browser.get("contacts").children[0];
@@ -560,10 +628,7 @@ test("contacts can be added up to five, removed without mixing fields, and saved
     group.children.at(-1).listeners.click();
   assert.equal(browser.get("contacts").children.length, 0);
   await browser.submit();
-  assert.deepEqual(
-    JSON.parse(browser.calls[2].options.body).profile.contacts,
-    [],
-  );
+  assert.deepEqual(browser.calls[2].plaintext.profile.contacts, []);
 });
 
 test("new profiles can be submitted without adding any contacts", async () => {
@@ -578,11 +643,8 @@ test("new profiles can be submitted without adding any contacts", async () => {
     browser.get(name).value = profile[name].join("\n");
   browser.get("consent").checked = true;
   await browser.submit();
-  assert.deepEqual(
-    JSON.parse(browser.calls[0].options.body).profile.contacts,
-    [],
-  );
-  assert.equal(browser.navigated(), `/m/${token}#${secret}`);
+  assert.deepEqual(browser.calls[0].plaintext.profile.contacts, []);
+  assert.equal(browser.navigated(), `/m/${token}?k=${secret}#${testKey}`);
 });
 
 test("emergency contacts follow identity before medical details, with heading bars and phone icons", () => {
@@ -728,13 +790,13 @@ test("management loads/saves/deletes only its tag using the authorization header
   assert.equal(browser.get("medications-enabled").checked, true);
   browser.get("name").value = "Changed Rider";
   await browser.submit();
-  assert.match(browser.get("form-status").textContent, /Changes saved/);
-  assert.equal(
-    JSON.parse(browser.calls[1].options.body).profile.name,
-    "Changed Rider",
-  );
+  assert.match(browser.get("form-status").textContent, /Profile encrypted/);
+  assert.equal(browser.calls[1].plaintext.profile.name, "Changed Rider");
   await browser.get("copy-link").listeners.click();
-  assert.equal(browser.copied(), `https://ice.example/m/${token}#${secret}`);
+  assert.equal(
+    browser.copied(),
+    `https://ice.example/m/${token}?k=${secret}#${testKey}`,
+  );
   await browser.get("delete-tag").listeners.click();
   assert.equal(browser.calls.length, 2);
   browser.get("confirm-delete").checked = true;
@@ -781,7 +843,7 @@ test("incomplete credentials and failed loads cannot enable editing; failed save
   );
   assert.equal(failure.get("profile-fields").disabled, false);
   await failure.submit();
-  assert.match(failure.get("form-status").textContent, /Changes saved/);
+  assert.match(failure.get("form-status").textContent, /Profile encrypted/);
 });
 
 test("D1 failures are explicit 503s, not success-shaped missing profiles", async (t) => {

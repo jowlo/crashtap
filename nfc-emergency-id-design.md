@@ -7,17 +7,20 @@ design below. Deployment instructions are in `docs/cloudflare-setup.md`.
 ## Architecture and URLs
 
 One NTAG215 carries one NDEF URI record:
-`https://<domain>/r/<tagtoken>`. Public tokens are 128 random bits encoded as
-22 base64url characters. They remain stable for the lifetime of the tag record.
+`https://<domain>/r/<tagtoken>#<secret>`. New public identifiers are 72 random bits
+encoded as 12 base64url characters; legacy 22-character identifiers remain supported.
+The decryption secret is 128 random bits encoded as 22 base64url characters.
+These remain stable for routine edits over the lifetime of the tag record.
 Medical/contact changes do not rotate them or require rewriting the tag.
 
 | Route | Access and function |
 | --- | --- |
 | `/` | Public, script-free project explanation, supported tags and FAQ; no profiles or signup directory |
 | `/c/<invitetoken>` | Single-use expiring invitation or revocable durable signup link |
-| `/r/<tagtoken>` | Public emergency HTML, rendered from D1; no browser JavaScript |
-| `/w/<tagtoken>` | Web NFC writer for `/r/<tagtoken>` |
-| `/m/<tagtoken>#<edittoken>` | Manage only that tag, without an account |
+| `/r/<tagtoken>#<secret>` | Browser-decrypted emergency information; JavaScript required |
+| `/r/<tagtoken>/data` | Ciphertext only, without the decryption secret |
+| `/w/<tagtoken>#<secret>` | Web NFC writer and QR tools preserving the decryption secret |
+| `/m/<tagtoken>?k=<edittoken>#<secret>` | Manage only that tag, without an account |
 | `/m/<tagtoken>/data` | Authenticated GET/PUT/DELETE for the profile |
 
 Each tag has independent data and an independent management credential. Multiple
@@ -35,14 +38,17 @@ profile and editing credential. Revocation is checked at submission and blocks
 new signups without affecting existing profiles. Administrators list and revoke
 invitations using their non-secret hash IDs; raw signup links cannot be recovered.
 
-The edit fragment stays in the saved management URL, but is not sent with the
-initial navigation. The management script sends it as `Authorization: Bearer`
+The decryption secret stays in the fragment and is not sent with HTTP requests.
+The editing credential is the management link's `k` query parameter; it reaches
+the server on navigation and can appear in proxy logs, so invocation logging
+remains disabled. The management script sends that credential as `Authorization: Bearer`
 over HTTPS to that tag's API. Mutation requests require the matching Origin;
 no cross-origin access is enabled. Responses and capability pages are `no-store`.
 There are no cookies, sessions, local-storage credentials or third-party requests.
 Owners must save the full management URL. Administrators can replace a lost or
 leaked edit credential without changing the public URL; there is no automatic
-recovery or routine token rotation.
+recovery or routine token rotation. Lost decryption secrets cannot be recovered
+by the administrator; replacing an editing credential does not recover data.
 
 ## Storage, rendering and operations
 
@@ -50,9 +56,17 @@ recovery or routine token rotation.
 profile JSON, timestamps) and `invites` (token hash, expiry and consumption).
 `migrations/0002_durable_invites.sql` preserves existing rows while allowing
 nullable expiry and adding reusability and revocation state.
+`migrations/0003_short_tag_tokens.sql` preserves records while allowing shorter
+public identifiers. New profile API writes require versioned ciphertext, not
+plaintext. AES-256-GCM from `@noble/ciphers` encrypts all profile details on-device;
+native Web Crypto PBKDF2-SHA-256 derives the AES key from the 128-bit random secret
+using 600,000 iterations. Every save has a fresh 16-byte salt and 12-byte IV.
+The stored envelope contains only its version, salt, IV and authenticated ciphertext.
+Legacy records require explicit browser migration and new NFC/QR links.
 No complete medical HTML is persisted. D1 lookups use primary keys.
 `src/worker.js` routes requests; `lib/profile.js` validates fields;
-`lib/render.js` escapes and renders semantic HTML. `bin/admin.js` issues invites,
+`lib/render.js` supplies generic shells and shared safe semantic rendering;
+the browser decrypts and renders encrypted profiles. `bin/admin.js` issues invites,
 imports old records, lists metadata, recovers credentials and removes tags.
 Commands default to local storage; `--remote` is explicitly required for live D1.
 
@@ -72,11 +86,18 @@ transparent compound cutouts are preserved.
 
 The Worker sets CSP, no-referrer, noindex, nosniff, anti-framing, restricted
 permissions and HSTS itself, including on errors. Static `_headers` cannot
-protect Worker-generated responses. Public medical pages block scripts and allow
-private browser caching for ten minutes; creation, management and writer pages
-are not cached. Unknown public tokens/routes have identical generic 404 bodies.
+protect Worker-generated responses. Encrypted emergency pages allow only
+same-origin scripts and API requests and use `no-store`, as do ciphertext APIs,
+creation, management and writer pages. Legacy plaintext HTML can remain cached
+for ten minutes. Unknown public tokens/routes have identical generic 404 bodies.
 The management shell itself reveals no tag data. Database failure returns an
 explicit 503, not a misleading 404.
+
+The privacy goal is end-to-end encryption, with no location tracking or analytics.
+A no-JavaScript page explains why local decryption requires scripts and how to
+enable them or reopen the complete link in a compatible browser. Encryption
+cannot retroactively erase plaintext backups and does not protect against
+compromised devices or malicious JavaScript delivered by the hosting operator.
 
 The Workers/D1 Free plans suffice within their published quotas. Unlike the old
 static model, reading an emergency page now invokes a Worker and D1, so quota

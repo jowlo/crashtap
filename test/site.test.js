@@ -21,6 +21,12 @@ import { verifySite } from "../lib/verify.js";
 import { newRider } from "../lib/riders.js";
 import { hashSecret, randomToken } from "../lib/profile.js";
 import { emergencyPage } from "../lib/render.js";
+import { chromium } from "@playwright/test";
+import {
+  generateKey,
+  encryptProfile,
+  decryptProfile,
+} from "../src/browser/crypto.js";
 
 const execFile = promisify(execFileCallback);
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -299,6 +305,7 @@ test(
   async () => {
     const directory = await workspace();
     let child;
+    let browser;
     try {
       const rider = newRider(fakeProfile);
       const second = newRider({ ...fakeProfile, name: "Second Example" });
@@ -409,16 +416,38 @@ test(
       assert.ok(!firstHtml.includes(second.name));
       assert.ok(secondHtml.includes(second.name));
       assert.ok(!secondHtml.includes("&lt;img"));
-      const request = (path, method = "GET", body, secret, origin = base) =>
-        fetch(`${base}${path}`, {
+      const linkKey = generateKey();
+      browser = await chromium.launch({ args: ["--no-sandbox"] });
+      const reader = await browser.newPage();
+      async function readHtml(token) {
+        await reader.goto("about:blank");
+        await reader.goto(`${base}/r/${token}#${linkKey}`);
+        await reader.waitForSelector(".info-card");
+        return reader.content();
+      }
+      async function profileData(response) {
+        return decryptProfile((await response.json()).profile, linkKey);
+      }
+      const request = async (
+        path,
+        method = "GET",
+        body,
+        secret,
+        origin = base,
+      ) => {
+        const payload = body?.profile
+          ? { ...body, profile: await encryptProfile(body.profile, linkKey) }
+          : body;
+        return fetch(`${base}${path}`, {
           method,
           headers: {
             Origin: origin,
             ...(body ? { "Content-Type": "application/json" } : {}),
             ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
           },
-          ...(body ? { body: JSON.stringify(body) } : {}),
+          ...(payload ? { body: JSON.stringify(payload) } : {}),
         });
+      };
       const issued = await run(directory, "bin/admin.js", [
         "add",
         "--base-url",
@@ -457,14 +486,9 @@ test(
         phone: `+44 7700 90000${index + 1}`,
       }));
       const tooManyContacts = [...fiveContacts, fakeProfile.contacts[0]];
-      assert.equal(
-        (
-          await request(`/c/${invite}`, "POST", {
-            profile: { ...fakeProfile, contacts: tooManyContacts },
-            consent: true,
-          })
-        ).status,
-        400,
+      await assert.rejects(
+        encryptProfile({ ...fakeProfile, contacts: tooManyContacts }, linkKey),
+        /zero to five/,
       );
       const createdProfile = {
         ...fakeProfile,
@@ -483,6 +507,7 @@ test(
       );
       assert.deepEqual(raced.map((result) => result.status).sort(), [201, 410]);
       const tag = await raced.find((result) => result.status === 201).json();
+      assert.match(tag.tagToken, /^[A-Za-z0-9_-]{12}$/);
       assert.equal((await request(`/c/${invite}`)).status, 410);
       assert.equal(
         (await sql(directory, "SELECT count(*) AS count FROM tags"))[0].count,
@@ -532,13 +557,13 @@ test(
         tag.editToken,
       );
       assert.equal(own.headers.get("cache-control"), "no-store");
-      assert.deepEqual((await own.json()).profile, createdProfile);
+      assert.deepEqual(await profileData(own), createdProfile);
       assert.ok(
         !(await (await request(`/r/${tag.tagToken}`)).text()).includes(
           tag.editToken,
         ),
       );
-      const defaultHtml = await (await request(`/r/${tag.tagToken}`)).text();
+      const defaultHtml = await readHtml(tag.tagToken);
       assert.equal(
         (defaultHtml.match(/<div class="card-body"><p>None<\/p><\/div>/g) ?? [])
           .length,
@@ -582,7 +607,7 @@ test(
         ).status,
         200,
       );
-      const updatedHtml = await (await request(`/r/${tag.tagToken}`)).text();
+      const updatedHtml = await readHtml(tag.tagToken);
       assert.ok(updatedHtml.includes(updated.name));
       assert.ok(updatedHtml.includes("<h2>Additional notes</h2>"));
       assert.ok(updatedHtml.includes("<strong>Call</strong>"));
@@ -592,26 +617,24 @@ test(
       assert.ok(updatedHtml.includes("Example health fund"));
       assert.ok(updatedHtml.includes("<strong>Discuss preferences</strong>"));
       assert.deepEqual(
-        (
-          await (
-            await request(
-              `/m/${tag.tagToken}/data`,
-              "GET",
-              undefined,
-              tag.editToken,
-            )
-          ).json()
-        ).profile,
+        await profileData(
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "GET",
+            undefined,
+            tag.editToken,
+          ),
+        ),
         updated,
       );
-      assert.ok(!/<script\b/.test(updatedHtml));
+      assert.equal(await reader.locator("script").count(), 1);
       const saved = await request(
         `/m/${tag.tagToken}/data`,
         "GET",
         undefined,
         tag.editToken,
       );
-      assert.deepEqual((await saved.json()).profile, updated);
+      assert.deepEqual(await profileData(saved), updated);
       assert.equal(
         (
           await request(
@@ -623,7 +646,7 @@ test(
         ).status,
         200,
       );
-      const disabledHtml = await (await request(`/r/${tag.tagToken}`)).text();
+      const disabledHtml = await readHtml(tag.tagToken);
       assert.ok(!disabledHtml.includes("<h2>Additional notes</h2>"));
       assert.ok(!disabledHtml.includes("<strong>Call</strong>"));
       for (const contacts of [[], fiveContacts]) {
@@ -646,37 +669,28 @@ test(
           undefined,
           tag.editToken,
         );
-        assert.deepEqual((await saved.json()).profile.contacts, contacts);
-        const publicHtml = await (await request(`/r/${tag.tagToken}`)).text();
+        assert.deepEqual((await profileData(saved)).contacts, contacts);
+        const publicHtml = await readHtml(tag.tagToken);
         assert.equal(
           (publicHtml.match(/href="tel:/g) ?? []).length,
           contacts.length,
         );
       }
-      assert.equal(
-        (
-          await request(
-            `/m/${tag.tagToken}/data`,
-            "PUT",
-            {
-              profile: { ...updated, contacts: tooManyContacts },
-            },
-            tag.editToken,
-          )
-        ).status,
-        400,
+      await assert.rejects(
+        encryptProfile({ ...updated, contacts: tooManyContacts }, linkKey),
+        /zero to five/,
       );
       assert.equal(
         (
-          await (
+          await profileData(
             await request(
               `/m/${tag.tagToken}/data`,
               "GET",
               undefined,
               tag.editToken,
-            )
-          ).json()
-        ).profile.contacts.length,
+            ),
+          )
+        ).contacts.length,
         5,
       );
       assert.equal(
@@ -691,21 +705,14 @@ test(
         ).status,
         403,
       );
-      assert.equal(
-        (
-          await request(
-            `/m/${tag.tagToken}/data`,
-            "PUT",
-            { profile: { ...updated, homeAddress: "Never publish" } },
-            tag.editToken,
-          )
-        ).status,
-        400,
+      await assert.rejects(
+        encryptProfile({ ...updated, homeAddress: "Never publish" }, linkKey),
+        /unsupported fields/,
       );
       const large = await fetch(`${base}/c/${randomToken(32)}`, {
         method: "POST",
         headers: { Origin: base, "Content-Type": "application/json" },
-        body: "x".repeat(65537),
+        body: "x".repeat(131073),
       });
       assert.equal(large.status, 413);
       const expired = randomToken(32);
@@ -911,7 +918,7 @@ test(
           durableTag.editToken,
         );
         assert.equal(editable.status, 200);
-        assert.deepEqual((await editable.json()).profile, createdProfile);
+        assert.deepEqual(await profileData(editable), createdProfile);
       }
       assert.equal(
         (
@@ -1010,7 +1017,160 @@ test(
           ),
         );
       }
+      const signup = await browser.newPage();
+      const liveInvite = await run(directory, "bin/admin.js", [
+        "add",
+        "--base-url",
+        base,
+      ]);
+      const signupSecret = liveInvite.stdout.match(
+        /\/c\/([A-Za-z0-9_-]{43})/,
+      )[1];
+      await signup.goto(`${base}/c/${signupSecret}`);
+      await signup.waitForFunction(
+        () => !document.getElementById("profile-fields").disabled,
+      );
+      await signup.locator("#name").fill("Browser-only fictional signup");
+      await signup.locator("#birthYear").fill("1991");
+      const backup = signup.waitForEvent("download");
+      await signup.locator("#download-key").click();
+      await backup;
+      await signup.locator("#key-backup-confirmed").check();
+      await signup.locator("#consent").check();
+      await signup.locator("#save-profile").click();
+      await signup.waitForURL(/\/m\/[A-Za-z0-9_-]{12}\?k=/);
+      await signup.waitForFunction(() =>
+        document
+          .getElementById("form-status")
+          .textContent.includes("Profile loaded"),
+      );
+      const fullEditLink = await signup.locator("#edit-link").inputValue();
+      const editUrl = new URL(fullEditLink);
+      const credentials = editUrl.searchParams;
+      const signupKey = editUrl.hash.slice(1);
+      const newToken = editUrl.pathname.split("/").at(-1);
+      const newRead = await signup.locator("#public-link").getAttribute("href");
+      assert.equal(newRead, `/r/${newToken}#${signupKey}`);
+      const newData = await fetch(`${base}/r/${newToken}/data`);
+      const envelope = (await newData.json()).profile;
+      assert.ok(
+        !JSON.stringify(envelope).includes("Browser-only fictional signup"),
+      );
+      assert.equal(
+        (await decryptProfile(envelope, signupKey)).name,
+        "Browser-only fictional signup",
+      );
+      const browserReader = await browser.newPage();
+      const noJsContext = await browser.newContext({
+        javaScriptEnabled: false,
+      });
+      const noJsPage = await noJsContext.newPage();
+      await noJsPage.goto(`${base}${newRead}`);
+      assert.equal(await noJsPage.locator("#no-js-error").isVisible(), true);
+      const noJsText = await noJsPage.locator("#no-js-error").textContent();
+      assert.ok(noJsText.includes("end-to-end encryption"));
+      assert.ok(noJsText.includes("browser settings"));
+      assert.ok(noJsText.includes("complete link"));
+      assert.ok(noJsText.includes("emergency services"));
+      assert.equal(await noJsPage.locator("#read-status").isVisible(), false);
+      assert.equal(await noJsPage.locator(".info-card").count(), 0);
+      await noJsPage.goto(fullEditLink);
+      assert.equal(await noJsPage.locator("#no-js-error").isVisible(), true);
+      assert.equal(await noJsPage.locator("#profile-form").isVisible(), false);
+      await noJsContext.close();
+      await browserReader.goto(`${base}${newRead}`);
+      await browserReader.waitForSelector(".info-card");
+      assert.equal(
+        await browserReader.locator(".info-card h1").textContent(),
+        "Browser-only fictional signup",
+      );
+      await browserReader.goto(`${base}/w/${newToken}#${signupKey}`);
+      await browserReader.waitForFunction(
+        () => !document.getElementById("emergency-qr-section").hidden,
+      );
+      assert.ok(
+        (await browserReader.locator("h1").textContent()).includes(
+          "Browser-only fictional signup",
+        ),
+      );
+      assert.equal(
+        await browserReader.locator("#rider-link").getAttribute("href"),
+        `${base}${newRead}`,
+      );
+      await browserReader.goto(`${base}/r/${newToken}`);
+      await browserReader.waitForFunction(() =>
+        document
+          .getElementById("read-status")
+          .textContent.includes("complete link"),
+      );
+      assert.equal(await browserReader.locator(".info-card").count(), 0);
+      await browserReader.goto(`${base}/r/${newToken}#${generateKey()}`);
+      await browserReader.waitForFunction(() =>
+        document
+          .getElementById("read-status")
+          .textContent.includes("could not be decrypted"),
+      );
+      assert.equal(await browserReader.locator(".info-card").count(), 0);
+      const plaintextWrite = await fetch(`${base}/m/${newToken}/data`, {
+        method: "PUT",
+        headers: {
+          Origin: base,
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${credentials.get("k")}`,
+        },
+        body: JSON.stringify({ profile: fakeProfile }),
+      });
+      assert.equal(plaintextWrite.status, 400);
+      await verifySite(base, newToken);
+      const legacySecretOutput = await run(directory, "bin/admin.js", [
+        "edit-link",
+        rider.token,
+        "--yes",
+        "--base-url",
+        base,
+      ]);
+      const legacySecret =
+        legacySecretOutput.stdout.match(/#([A-Za-z0-9_-]{43})/)[1];
+      const migrating = await browser.newPage();
+      await migrating.goto(`${base}/m/${rider.token}#${legacySecret}`);
+      await migrating.waitForFunction(() =>
+        document
+          .getElementById("form-status")
+          .textContent.includes("Profile loaded"),
+      );
+      assert.equal(
+        await migrating.locator("#migration-warning").isVisible(),
+        true,
+      );
+      const migrationBackup = migrating.waitForEvent("download");
+      await migrating.locator("#download-key").click();
+      await migrationBackup;
+      await migrating.locator("#key-backup-confirmed").check();
+      await migrating.locator("#save-profile").click();
+      await migrating.waitForFunction(() =>
+        document
+          .getElementById("form-status")
+          .textContent.includes("Profile encrypted"),
+      );
+      const migratedEdit = new URL(
+        await migrating.locator("#edit-link").inputValue(),
+      );
+      const migratedKey = migratedEdit.hash.slice(1);
+      assert.equal(migratedEdit.pathname, `/m/${rider.token}`);
+      const migratedData = await fetch(`${base}/r/${rider.token}/data`);
+      const migratedEnvelope = (await migratedData.json()).profile;
+      assert.deepEqual(
+        await decryptProfile(migratedEnvelope, migratedKey),
+        fakeProfile,
+      );
+      const storedMigrated = await sql(
+        directory,
+        `SELECT profile_json FROM tags WHERE token = '${rider.token}'`,
+      );
+      assert.ok(!storedMigrated[0].profile_json.includes(fakeProfile.name));
+      assert.equal(JSON.parse(storedMigrated[0].profile_json).version, 1);
     } finally {
+      await browser?.close();
       if (child && child.exitCode === null) {
         child.kill("SIGTERM");
         await once(child, "exit");

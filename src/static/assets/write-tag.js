@@ -6,9 +6,23 @@ const unsupportedBrowser = document.getElementById("unsupported-browser");
 const status = document.getElementById("write-status");
 const riderLink = document.getElementById("rider-link");
 const tagUrl = document.getElementById("tag-url");
-const token = window.location.pathname.match(/^\/w\/([A-Za-z0-9_-]{22})$/)?.[1];
+const token = window.location.pathname.match(
+  /^\/w\/((?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{22}))$/,
+)?.[1];
 let riderUrl;
 let operation;
+let key = "";
+let keyError;
+try {
+  if (
+    tagUrl.dataset?.encrypted === "true" ||
+    /^[A-Za-z0-9_-]{22}$/.test(window.location.hash.slice(1))
+  ) {
+    key = CrashTapCrypto.readKey(window.location.hash);
+  }
+} catch (error) {
+  keyError = error.message;
+}
 
 function makeQr(url) {
   const qr = qrcode(0, "M");
@@ -20,15 +34,43 @@ function makeQr(url) {
   };
 }
 
-if (!token) {
-  status.textContent =
-    "No valid rider link. Open the rider's emergency page and follow its footer link to write a tag.";
-} else {
-  riderUrl = `${window.location.origin}/r/${token}`;
+async function initializeWriter() {
+  status.hidden = false;
+  if (keyError) {
+    status.textContent = keyError;
+    return;
+  }
+  if (!token) {
+    status.textContent =
+      "No valid rider link. Open the rider's emergency page and follow its footer link to write a tag.";
+    return;
+  }
+  if (tagUrl.dataset?.encrypted === "true") {
+    try {
+      const response = await fetch(`/r/${token}/data`, {
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) throw new Error("Encrypted profile is unavailable.");
+      const profile = await CrashTapCrypto.decryptProfile(
+        (await response.json()).profile,
+        key,
+      );
+      const title = `Write an NFC tag for ${profile.name}`;
+      document.title = title;
+      document.querySelector("h1").textContent = title;
+    } catch (error) {
+      status.textContent = `Cannot open this encrypted profile: ${error.message}`;
+      return;
+    }
+  }
+  riderUrl = `${window.location.origin}/r/${token}${key ? `#${key}` : ""}`;
   tagUrl.textContent = riderUrl;
   riderLink.href = riderUrl;
   riderLink.hidden = false;
-  const writerUrl = `${window.location.origin}/w/${token}`;
+  const writerUrl = `${window.location.origin}/w/${token}${key ? `#${key}` : ""}`;
   document.getElementById("phone-handoff").hidden = false;
   document.getElementById("writer-phone-link").href = writerUrl;
   const qrStatus = document.getElementById("writer-qr-status");
@@ -185,3 +227,6 @@ writeButton.addEventListener("click", async () => {
     writeButton.disabled = true;
   }
 });
+
+window.addEventListener?.("hashchange", () => window.location.reload());
+initializeWriter();

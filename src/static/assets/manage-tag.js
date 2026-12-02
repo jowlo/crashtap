@@ -16,7 +16,21 @@ const optionalFields = [...medicalFields, ...detailFields, "notes"];
 let nextContactId = 0;
 const creating = form.dataset.mode === "create";
 const path = window.location.pathname;
-const secret = window.location.hash.slice(1);
+let secret;
+let encryptionKey;
+let credentialError;
+let encrypted = false;
+let needsKeyBackup = creating;
+try {
+  if (creating) encryptionKey = CrashTapCrypto.generateKey();
+  else
+    ({ secret, key: encryptionKey } = CrashTapCrypto.editCredentials(
+      window.location.hash,
+      window.location.search,
+    ));
+} catch (error) {
+  credentialError = error.message;
+}
 let busy = false;
 let loaded = creating;
 let deleted = false;
@@ -28,6 +42,9 @@ function message(text) {
 function controls() {
   fields.disabled = busy || !loaded || deleted;
   addContactButton.disabled = fields.disabled || contacts.length >= 5;
+  input("download-key").disabled = busy || !encryptionKey;
+  input("key-backup-confirmed").disabled = busy;
+  input("key-backup-confirmed").required = needsKeyBackup;
   for (const contact of contacts)
     contact.removeButton.disabled = fields.disabled;
   for (const name of optionalFields) {
@@ -258,27 +275,60 @@ function fillProfile(profile) {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy || !loaded || deleted) return;
-  const body = { profile: readProfile() };
-  if (creating) body.consent = input("consent").checked;
+  if (credentialError) {
+    message(`Error: ${credentialError}`);
+    return;
+  }
+  if (needsKeyBackup && !input("key-backup-confirmed").checked) {
+    message(
+      "Save the decryption-key backup and confirm it before publishing encrypted information.",
+    );
+    return;
+  }
   busy = true;
   controls();
   message(creating ? "Creating your tag..." : "Saving changes...");
   try {
+    const body = {
+      profile: await CrashTapCrypto.encryptProfile(
+        readProfile(),
+        encryptionKey,
+      ),
+    };
+    if (creating) body.consent = input("consent").checked;
     const result = await request(creating ? "POST" : "PUT", body);
     if (creating) {
       if (
-        !/^[A-Za-z0-9_-]{22}$/.test(result.tagToken) ||
+        !CrashTapCrypto.isTagToken(result.tagToken) ||
         !/^[A-Za-z0-9_-]{43}$/.test(result.editToken)
       ) {
         throw new Error(
           "The service returned an invalid edit link. Contact the administrator.",
         );
       }
-      window.location.replace(`/m/${result.tagToken}#${result.editToken}`);
+      window.location.replace(
+        CrashTapCrypto.manageLink(
+          result.tagToken,
+          result.editToken,
+          encryptionKey,
+        ),
+      );
       return;
     }
+    const migrated = !encrypted;
+    encrypted = true;
+    needsKeyBackup = false;
+    input("encryption-panel").hidden = true;
+    updateLinks();
+    window.history?.replaceState(
+      null,
+      "",
+      CrashTapCrypto.manageLink(path.split("/").at(-1), secret, encryptionKey),
+    );
     message(
-      "Changes saved. The public URL has not changed; there is no need to rewrite your tag. A previously opened emergency page may show older information for up to 10 minutes.",
+      migrated
+        ? "Profile encrypted. Save the new complete private edit link and rewrite every NFC tag and QR code using the new read link. Old links without the key cannot decrypt it; previously saved plaintext copies may still exist."
+        : "Encrypted changes saved. Your complete read link has not changed; there is no need to rewrite your tag.",
     );
   } catch (error) {
     message(`Error: ${error.message}`);
@@ -288,8 +338,38 @@ form.addEventListener("submit", async (event) => {
   }
 });
 
+function updateLinks() {
+  const fragment = encrypted ? `#${encryptionKey}` : "";
+  input("edit-link").value =
+    `${window.location.origin}${encrypted ? CrashTapCrypto.manageLink(path.split("/").at(-1), secret, encryptionKey) : `${path}#${secret}`}`;
+  input("public-link").href = `${path.replace("/m/", "/r/")}${fragment}`;
+  input("writer-link").href = `${path.replace("/m/", "/w/")}${fragment}`;
+}
+
 async function initialize() {
+  status.hidden = false;
+  input("download-key").addEventListener("click", () => {
+    const url = URL.createObjectURL(
+      new Blob(
+        [
+          `CrashTap decryption key: ${encryptionKey}\nKeep private. This key cannot be recovered by the server.\n`,
+        ],
+        { type: "text/plain" },
+      ),
+    );
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "crashtap-decryption-key.txt";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    message(
+      "Key-backup download requested. Check your downloads and save it securely before confirming.",
+    );
+  });
   if (creating) {
+    form.hidden = false;
     controls();
     message(
       "Complete your medical profile and any contacts you choose to add, then create your tag. You will receive a private edit link to save.",
@@ -325,18 +405,18 @@ async function initialize() {
       controls();
     }
   });
-  if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) {
+  if (credentialError || !/^[A-Za-z0-9_-]{43}$/.test(secret ?? "")) {
     controls();
     message(
-      "The complete private edit link is required, including its # and secret. Ask the administrator for a replacement if you lost it.",
+      credentialError ??
+        "The complete private edit link is required, including its # and secret. An administrator can replace an edit credential, but cannot recover a lost decryption key.",
     );
     return;
   }
-  const link = `${window.location.origin}${path}#${secret}`;
-  input("edit-link").value = link;
+  updateLinks();
   input("copy-link").addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(input("edit-link").value);
       message(
         "Private edit link copied. Save it somewhere secure, such as a password manager.",
       );
@@ -349,7 +429,7 @@ async function initialize() {
   });
   input("download-link").addEventListener("click", () => {
     const url = URL.createObjectURL(
-      new Blob([`${link}\n`], { type: "text/plain" }),
+      new Blob([`${input("edit-link").value}\n`], { type: "text/plain" }),
     );
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -362,13 +442,28 @@ async function initialize() {
       "Edit-link download requested. Check your downloads and keep the file private.",
     );
   });
-  input("public-link").href = path.replace("/m/", "/r/");
-  input("writer-link").href = path.replace("/m/", "/w/");
   document.getElementById("access-panel").hidden = false;
   try {
     const result = await request("GET");
-    fillProfile(result.profile);
+    encrypted = CrashTapCrypto.isEncryptedProfile(result.profile);
+    if (encrypted) {
+      if (!encryptionKey)
+        throw new Error(
+          "The decryption key is missing. Use your complete new edit link or a saved key backup.",
+        );
+      fillProfile(
+        await CrashTapCrypto.decryptProfile(result.profile, encryptionKey),
+      );
+      input("encryption-panel").hidden = true;
+    } else {
+      encryptionKey ??= CrashTapCrypto.generateKey();
+      needsKeyBackup = true;
+      input("migration-warning").hidden = false;
+      fillProfile(result.profile);
+    }
+    updateLinks();
     loaded = true;
+    form.hidden = false;
     message(
       "Profile loaded. Save your complete private edit link before closing this page.",
     );
@@ -378,4 +473,5 @@ async function initialize() {
   controls();
 }
 
+window.addEventListener?.("hashchange", () => window.location.reload());
 initialize();
