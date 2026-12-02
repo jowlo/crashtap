@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { emergencyPage, managementPage } from "../lib/render.js";
+import { emergencyPage, landingPage, managementPage } from "../lib/render.js";
 import worker from "../src/worker.js";
 
 const source = await readFile(
@@ -24,6 +24,30 @@ const profile = {
     phone: `+44 7700 90000${number}`,
   })),
 };
+
+test("public chat previews use a generic icon without medical details or private editor metadata", () => {
+  for (const html of [landingPage(), emergencyPage(profile, token)]) {
+    const metadata = html.match(
+      /<meta (?:property="og:|name="twitter:)[^>]+>/g,
+    );
+    assert.ok(metadata);
+    assert.ok(
+      metadata.includes(
+        '<meta property="og:image" content="https://crashtap.cc/assets/share-icon.png">',
+      ),
+    );
+    assert.ok(
+      metadata.includes('<meta property="og:image:type" content="image/png">'),
+    );
+    const preview = metadata.join("\n");
+    assert.ok(!preview.includes(profile.name));
+    assert.ok(!preview.includes(token));
+    assert.ok(!preview.includes(profile.contacts[0].phone));
+  }
+  for (const mode of ["create", "manage"]) {
+    assert.ok(!managementPage(mode).includes('property="og:'));
+  }
+});
 
 test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are accepted", async () => {
   const response = await worker.fetch(new Request("https://ice.example/"), {});
