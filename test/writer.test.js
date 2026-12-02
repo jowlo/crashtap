@@ -52,7 +52,10 @@ test("writer uses the escaped tag owner's name and puts writing before emergency
     "Write an NFC tag for &lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; Test Rider";
   assert.ok(html.includes(`<title>${title}</title>`));
   assert.ok(html.includes(`<h1>${title}</h1>`));
-  assert.equal((html.match(/<img\b/g) ?? []).length, 1);
+  assert.equal((html.match(/<img\b/g) ?? []).length, 0);
+  for (const file of ["icon.svg", "icon-text-path.svg"]) {
+    assert.ok(html.includes(`href="/assets/${file}" download="${file}"`));
+  }
   assert.ok(!html.includes(profile.notes));
   assert.ok(html.includes('<div id="write-controls" hidden>'));
   const guidance = html.indexOf('<div id="unsupported-browser"');
@@ -92,6 +95,7 @@ function writer({
   origin = "https://ice.example.com",
   secure = true,
   qrAvailable = true,
+  canvasAvailable = true,
 } = {}) {
   const elements = new Map();
   for (const id of [
@@ -107,6 +111,11 @@ function writer({
     "writer-qr",
     "writer-phone-link",
     "writer-qr-status",
+    "emergency-qr-section",
+    "emergency-qr",
+    "emergency-qr-status",
+    "download-emergency-qr-png",
+    "download-emergency-qr-svg",
   ]) {
     elements.set(id, {
       disabled: ["write-tag", "confirm-write"].includes(id),
@@ -116,6 +125,9 @@ function writer({
         "phone-handoff",
         "write-controls",
         "unsupported-browser",
+        "emergency-qr-section",
+        "download-emergency-qr-png",
+        "download-emergency-qr-svg",
       ].includes(id),
       checked: false,
       textContent: "",
@@ -127,9 +139,43 @@ function writer({
     });
   }
   let onTimeout;
+  let canvas;
+  let pixels;
   const errors = [];
   runInNewContext(qrAvailable ? `${qrSource}\n${source}` : source, {
-    document: { getElementById: (id) => elements.get(id) },
+    document: {
+      getElementById: (id) => elements.get(id),
+      createElement() {
+        canvas = {
+          width: 0,
+          height: 0,
+          getContext() {
+            if (!canvasAvailable) return null;
+            pixels = new Uint8ClampedArray(canvas.width * canvas.height * 4);
+            return {
+              fillStyle: "",
+              fillRect(left, top, width, height) {
+                const shade = this.fillStyle === "#fff" ? 255 : 0;
+                for (let y = top; y < top + height; y++) {
+                  for (let x = left; x < left + width; x++) {
+                    const offset = (y * canvas.width + x) * 4;
+                    pixels[offset] =
+                      pixels[offset + 1] =
+                      pixels[offset + 2] =
+                        shade;
+                    pixels[offset + 3] = 255;
+                  }
+                }
+              },
+            };
+          },
+          toDataURL(type) {
+            return `data:${type};base64,fixture`;
+          },
+        };
+        return canvas;
+      },
+    },
     window: {
       location: {
         origin,
@@ -154,6 +200,8 @@ function writer({
   return {
     get: (id) => elements.get(id),
     errors,
+    pngPixels: () => pixels,
+    pngCanvas: () => canvas,
     confirm() {
       elements.get("confirm-write").checked = true;
       elements.get("confirm-write").listeners.change();
@@ -199,6 +247,49 @@ test("desktop QR handoff opens the same writer on a phone, without copying query
   assert.equal(invalid.get("writer-qr").innerHTML, "");
 });
 
+test("printable SVG and PNG QR codes open the emergency page, not the writer or a private fragment", () => {
+  for (const origin of [
+    "https://ice.example.com",
+    "https://another.example.com",
+  ]) {
+    const page = writer({ origin });
+    const url = `${origin}/r/${token}`;
+    assert.equal(page.get("emergency-qr-section").hidden, false);
+    assert.equal(decodeSvg(page.get("emergency-qr").innerHTML), url);
+    assert.equal(page.get("download-emergency-qr-svg").hidden, false);
+    const svg = decodeURIComponent(
+      page.get("download-emergency-qr-svg").href.split(",")[1],
+    );
+    assert.equal(decodeSvg(svg), url);
+    assert.equal(page.get("download-emergency-qr-png").hidden, false);
+    assert.match(
+      page.get("download-emergency-qr-png").href,
+      /^data:image\/png;base64,/,
+    );
+    const canvas = page.pngCanvas();
+    assert.equal(
+      jsQR(page.pngPixels(), canvas.width, canvas.height)?.data,
+      url,
+    );
+    assert.equal(page.errors.length, 0);
+  }
+  const invalid = writer({ path: "/w/invalid" });
+  assert.equal(invalid.get("emergency-qr-section").hidden, true);
+  assert.equal(invalid.get("download-emergency-qr-svg").hidden, true);
+});
+
+test("PNG export failure retains the emergency SVG and reports the unavailable download", () => {
+  const page = writer({ canvasAvailable: false });
+  assert.equal(page.get("download-emergency-qr-svg").hidden, false);
+  assert.equal(page.get("download-emergency-qr-png").hidden, true);
+  assert.equal(decodeSvg(page.get("emergency-qr").innerHTML), riderUrl);
+  assert.match(
+    page.get("emergency-qr-status").textContent,
+    /PNG download could not be generated/,
+  );
+  assert.equal(page.errors.length, 1);
+});
+
 test("missing QR generation shows an explicit link fallback without preventing NFC writing", async () => {
   let written;
   class Reader {
@@ -217,7 +308,13 @@ test("missing QR generation shows an explicit link fallback without preventing N
     /could not be generated/,
   );
   assert.equal(page.get("writer-qr").hidden, true);
-  assert.equal(page.errors.length, 1);
+  assert.equal(page.errors.length, 2);
+  assert.match(
+    page.get("emergency-qr-status").textContent,
+    /could not be generated/,
+  );
+  assert.equal(page.get("download-emergency-qr-png").hidden, true);
+  assert.equal(page.get("download-emergency-qr-svg").hidden, true);
   page.confirm();
   await page.click("write-tag");
   assert.equal(written.records[0].data, riderUrl);

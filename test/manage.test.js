@@ -35,11 +35,33 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
   assert.ok(html.includes('class="landing-page"'));
   assert.match(
     html,
-    /<header class="site-header">\s*<a href="\/" aria-label="CrashTap home"><img class="brand-icon"[^>]*><\/a>/,
+    /<header class="site-header">\s*<a class="brand" href="\/" aria-label="CrashTap home"><span class="brand-icon" aria-hidden="true"><\/span><span class="brand-name">CrashTap<\/span><\/a>/,
   );
   assert.ok(html.includes('<section id="faq"'));
   assert.match(html, /<details><summary>[^<]+<\/summary><p>/);
+  assert.match(
+    html,
+    /<summary>Can I read a tag with an iPhone\?<\/summary>\s*<p>[^<]*normal browser\.<\/p>\s*<p>Chrome on Android[^<]*friend with an NFC-enabled Android phone/,
+  );
+  assert.match(
+    html,
+    /<summary>Does it work without an internet connection\?<\/summary>\s*<p>No\. You need an internet connection \(mobile data or Wi-Fi\)/,
+  );
   assert.ok(!/<script\b|<form\b/.test(html));
+  const supportedTags = html.match(
+    /<ul class="supported-tags"[^>]*>([\s\S]*?)<\/ul>/,
+  )[1];
+  assert.deepEqual(
+    [
+      ...supportedTags.matchAll(
+        /<a href="([^"]+)" rel="noreferrer">([^<]+)<\/a>/g,
+      ),
+    ].map(([, href, label]) => [href, label]),
+    ["NTAG213", "NTAG215", "NTAG216"].map((label) => [
+      "https://www.amazon.de/dp/B09WTJJL43",
+      label,
+    ]),
+  );
   const footer = html.match(
     /<footer class="landing-footer">([\s\S]*?)<\/footer>/,
   )[1];
@@ -220,6 +242,30 @@ test("medical switches default off and disabled drafts are excluded from signup"
     assert.equal(browser.get(name).required, false);
     browser.get(name).value = "Disabled draft must not be published";
   }
+  assert.equal(browser.get("physical-traits-enabled").checked, false);
+  assert.equal(browser.get("physical-traits").hidden, true);
+  for (const name of [
+    "implants",
+    "medicalHistory",
+    "insuranceProvider",
+    "carePreferences",
+  ]) {
+    assert.equal(browser.get(`${name}-enabled`).checked, false);
+    assert.equal(browser.get(`${name}-enabled`).disabled, false);
+  }
+  for (const name of [
+    "eyeColor",
+    "heightCm",
+    "weightKg",
+    "implants",
+    "medicalHistory",
+    "insuranceProvider",
+    "carePreferences",
+  ]) {
+    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).required, false);
+    browser.get(name).value = "Disabled draft must not be published";
+  }
   for (const name of ["name", "birthYear", "bloodType"])
     browser.get(name).value = String(profile[name]);
   browser.get("consent").checked = true;
@@ -232,6 +278,184 @@ test("medical switches default off and disabled drafts are excluded from signup"
     conditions: [],
     contacts: [],
   });
+});
+
+test("physical traits restore as one group without disabling independent medical details", async () => {
+  const details = {
+    eyeColor: "Brown",
+    heightCm: 175.5,
+    weightKg: 70.25,
+    implants: ["Pacemaker", "Hip replacement"],
+    medicalHistory: "Previous cardiac surgery.",
+    insuranceProvider: "Example health fund",
+    carePreferences: "Contact my family about religious preferences.",
+  };
+  const browser = await page({
+    replies: [
+      { profile: { ...profile, ...details } },
+      { ok: true },
+      { ok: true },
+      { ok: true },
+    ],
+  });
+  assert.equal(browser.get("physical-traits-enabled").checked, true);
+  assert.equal(browser.get("physical-traits").hidden, false);
+  for (const name of Object.keys(details))
+    assert.equal(browser.get(name).disabled, false);
+  assert.equal(browser.get("implants").value, "Pacemaker\nHip replacement");
+  await browser.submit();
+  assert.deepEqual(JSON.parse(browser.calls[1].options.body).profile, {
+    ...profile,
+    ...details,
+  });
+  browser.get("physical-traits-enabled").checked = false;
+  browser.get("physical-traits-enabled").listeners.change();
+  assert.equal(browser.get("physical-traits").hidden, true);
+  assert.equal(browser.get("heightCm").disabled, true);
+  assert.equal(browser.get("heightCm").value, "175.5");
+  assert.equal(browser.get("implants").disabled, false);
+  assert.equal(browser.get("medicalHistory-enabled").checked, true);
+  await browser.submit();
+  const { eyeColor, heightCm, weightKg, ...medicalDetails } = details;
+  assert.deepEqual(JSON.parse(browser.calls[2].options.body).profile, {
+    ...profile,
+    ...medicalDetails,
+  });
+  browser.get("physical-traits-enabled").checked = true;
+  browser.get("physical-traits-enabled").listeners.change();
+  browser.get("heightCm").value = "";
+  await browser.submit();
+  const { heightCm: omittedHeight, ...remaining } = details;
+  assert.deepEqual(JSON.parse(browser.calls[3].options.body).profile, {
+    ...profile,
+    ...remaining,
+  });
+});
+
+test("each additional medical switch removes only its own field and preserves its draft", async () => {
+  const details = {
+    eyeColor: "Brown",
+    heightCm: 175.5,
+    implants: ["Pacemaker"],
+    medicalHistory: "Previous cardiac surgery.",
+    insuranceProvider: "Example health fund",
+    carePreferences: "Contact my family about religious preferences.",
+  };
+  for (const name of [
+    "implants",
+    "medicalHistory",
+    "insuranceProvider",
+    "carePreferences",
+  ]) {
+    const browser = await page({
+      replies: [
+        { profile: { ...profile, ...details } },
+        { ok: true },
+        { ok: true },
+      ],
+    });
+    const draft = browser.get(name).value;
+    assert.equal(browser.get(`${name}-enabled`).checked, true);
+    browser.get(`${name}-enabled`).checked = false;
+    browser.get(`${name}-enabled`).listeners.change();
+    assert.equal(browser.get(name).disabled, true);
+    assert.equal(browser.get(name).value, draft);
+    await browser.submit();
+    const remaining = Object.fromEntries(
+      Object.entries(details).filter(([field]) => field !== name),
+    );
+    assert.deepEqual(JSON.parse(browser.calls[1].options.body).profile, {
+      ...profile,
+      ...remaining,
+    });
+    browser.get(`${name}-enabled`).checked = true;
+    browser.get(`${name}-enabled`).listeners.change();
+    assert.equal(browser.get(name).disabled, false);
+    assert.equal(browser.get(name).value, draft);
+    await browser.submit();
+    assert.deepEqual(JSON.parse(browser.calls[2].options.body).profile, {
+      ...profile,
+      ...details,
+    });
+  }
+});
+
+test("editing puts physical traits below blood type, extra medical fields after conditions, and notes last", () => {
+  for (const mode of ["create", "manage"]) {
+    const html = managementPage(mode);
+    const order = [
+      "bloodType",
+      "physical-traits-enabled",
+      "eyeColor",
+      "heightCm",
+      "weightKg",
+      "allergies",
+      "medications",
+      "conditions",
+      "implants",
+      "medicalHistory",
+      "insuranceProvider",
+      "carePreferences",
+      "add-contact",
+      "notes",
+    ].map((name) => html.indexOf(`id="${name}"`));
+    assert.ok(
+      order.every(
+        (position, index) =>
+          position >= 0 && (index === 0 || position > order[index - 1]),
+      ),
+    );
+    for (const name of [
+      "implants",
+      "medicalHistory",
+      "insuranceProvider",
+      "carePreferences",
+    ]) {
+      assert.ok(
+        html.includes(
+          `id="${name}-enabled" type="checkbox" role="switch" aria-controls="${name}"`,
+        ),
+      );
+    }
+    assert.ok(!html.includes('id="additional-details-enabled"'));
+  }
+});
+
+test("additional details render safely while ICE contacts still precede medical cards", () => {
+  const html = emergencyPage(
+    {
+      ...profile,
+      eyeColor: "<img src=x>",
+      heightCm: 175.5,
+      weightKg: 70.25,
+      implants: ["Pacemaker <script>"],
+      medicalHistory: "**Previous surgery**",
+      insuranceProvider: "Provider <img>",
+      carePreferences: "**Discuss preferences**",
+    },
+    token,
+  );
+  assert.ok(html.includes("<dd>175.5 cm</dd>"));
+  assert.ok(html.includes("<dd>70.25 kg</dd>"));
+  assert.ok(html.includes("&lt;img src=x&gt;"));
+  assert.ok(html.includes("Pacemaker &lt;script&gt;"));
+  assert.ok(html.includes("Provider &lt;img&gt;"));
+  assert.ok(html.includes("<strong>Previous surgery</strong>"));
+  assert.ok(html.includes("<strong>Discuss preferences</strong>"));
+  assert.ok(
+    html.indexOf("<h2>Emergency contacts</h2>") <
+      html.indexOf("<h2>Implants</h2>"),
+  );
+  assert.doesNotMatch(html, /<(?:script|img)\b/);
+  const legacy = emergencyPage(profile, token);
+  for (const title of [
+    "Implants",
+    "Medical history",
+    "Insurance provider",
+    "Care or religious preferences",
+  ]) {
+    assert.ok(!legacy.includes(`<h2>${title}</h2>`));
+  }
 });
 
 test("editing restores enabled medical fields and notes; disabling excludes data but preserves the unsaved draft", async () => {
@@ -453,17 +677,19 @@ test("additional notes render Markdown as script-free content without HTML, unsa
     "![![Nested image](https://tracking.example/inner)](https://tracking.example/outer)",
     "[![Click](javascript:alert(1))](javascript:alert(1))",
   ]) {
-    const output = emergencyPage({ ...profile, notes: malicious }, token);
-    const body = output.match(
-      /<div class="markdown-notes">([\s\S]*?)<\/div>/,
-    )[1];
-    assert.doesNotMatch(
-      body,
-      /<(?:script|img|svg|style|iframe|object|embed|form|input)\b/i,
-    );
-    assert.doesNotMatch(body, /<[^>]*\s(?:on\w+|style|src)\s*=/i);
-    assert.doesNotMatch(body, /href="(?:javascript|data|vbscript):/i);
-    assert.equal((output.match(/<img\b/g) ?? []).length, 1);
+    for (const field of ["notes", "medicalHistory", "carePreferences"]) {
+      const output = emergencyPage({ ...profile, [field]: malicious }, token);
+      const body = output.match(
+        /<div class="markdown-notes">([\s\S]*?)<\/div>/,
+      )[1];
+      assert.doesNotMatch(
+        body,
+        /<(?:script|img|svg|style|iframe|object|embed|form|input)\b/i,
+      );
+      assert.doesNotMatch(body, /<[^>]*\s(?:on\w+|style|src)\s*=/i);
+      assert.doesNotMatch(body, /href="(?:javascript|data|vbscript):/i);
+      assert.equal((output.match(/<img\b/g) ?? []).length, 0);
+    }
   }
 });
 

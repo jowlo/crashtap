@@ -241,6 +241,23 @@ Android phone. QR generation runs locally using a self-hosted JavaScript library
 not an external QR service. The code contains only the public writer URL, never
 the private edit credential. A copyable writer link is also available.
 
+The writer also has an **emergency-page QR code** with PNG and SVG downloads.
+This contains the same `/r/<tagtoken>` URL as the NFC tag, so it can replace an
+NFC sticker or be printed alongside one. It does not open the writer or include
+an edit credential. Generation and downloads happen locally in the browser.
+Use the final HTTPS domain before printing and test the printed QR with a phone.
+Opening its emergency page still requires internet access.
+
+The create/edit form's default-off **Physical traits** switch below blood type
+enables optional eye color, height (cm) and weight (kg) together. Implants,
+medical history, insurance-provider name and care/religious preferences each
+have an independent switch after chronic illnesses. Additional notes are last.
+Empty optional fields are omitted. Disabled details are removed when saving
+without discarding the unsaved draft; old profiles without these fields
+remain compatible and need no database migration. History and preferences use
+the same safe Markdown renderer as notes. Everything entered is public:
+passport, personal-ID and insurance-policy numbers are deliberately excluded.
+
 ## 5. Verify every deployment
 
 ```sh
@@ -319,13 +336,15 @@ tag URL in a public uptime monitor, URL scanner or QR-generation website.
 5. Add an NFC symbol and "Emergency medical information — tap phone here", an
    offline-generated QR of the same URL, and printed emergency contact numbers.
 
-Use the provided **[vinyl-cut SVG artwork](../src/static/assets/emergency-nfc.svg)**
-for the NFC symbol and Star of Life. The tag writer links to the same file at
-`/assets/emergency-nfc.svg`. It is one colour on a transparent **70 x 40 mm**
-canvas, with filled closed paths, compound-path cutouts, no fonts and no strokes.
+Use the provided **[icon](../icon.svg)** or
+**[icon with outlined text](../icon-text-path.svg)** for the NFC symbol and
+Star of Life. The tag writer links to `/assets/icon.svg` and
+`/assets/icon-text-path.svg`. They use transparent **30 x 30 mm** and
+**40 x 10 mm** canvases respectively, with filled paths, compound-path cutouts,
+no font dependencies and no strokes.
 Import it as vector cut artwork, preserve compound paths and aspect ratio, and
 use transfer tape to position the separate pieces. Test-cut at the intended size
-before applying it; shrinking can make the staff/snake detail hard to weed.
+before applying it; shrinking can make the NFC cutouts and lettering hard to weed.
 Choose vinyl that contrasts with the mounting surface. Add the human-readable
 instruction, printed phone numbers and rider-specific QR separately.
 
@@ -338,8 +357,9 @@ If writing fails, check NFC permissions, antenna alignment and tag writability;
 try without a thick/metal phone case. A cancelled or failed write may have begun
 changing the tag, so read it back before relying on it.
 
-The CLI provisions site records, not QR artwork. Use a trusted offline QR tool;
-sending this URL to an online generator discloses the page.
+The CLI provisions site records, not QR artwork. Use the writer's emergency-page
+QR downloads or another trusted offline QR tool; sending this URL to an online
+generator discloses the page.
 Do not use the protected Red Cross emblem or Twiceme's mark. Plain-text secondary
 NDEF records, photos and Twiceme integration remain deferred as in the design.
 

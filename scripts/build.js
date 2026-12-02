@@ -13,6 +13,12 @@ try {
       { recursive: true },
     );
   }
+  for (const file of ["icon.svg", "icon-text-path.svg"]) {
+    await cp(
+      new URL(`../${file}`, import.meta.url),
+      new URL(`assets/${file}`, output),
+    );
+  }
   await cp(
     new URL("../node_modules/qrcode-generator/dist/qrcode.js", import.meta.url),
     new URL("assets/qrcode.js", output),

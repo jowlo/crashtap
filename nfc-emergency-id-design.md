@@ -63,10 +63,11 @@ import preserves its public tokens and leaves the source untouched. Local D1
 and deployed D1 are separate; repeat the import for each intended environment.
 After import the database, not that JSON file, is authoritative.
 
-The interface uses a restrained black/white palette, automatic system dark mode,
+The interface uses a restrained palette with a red icon and wordmark, automatic system dark mode,
 self-hosted Atkinson Hyperlegible regular/bold with system-font fallbacks and a
-small top-left Star of Life + NFC SVG.
-The same SVG is downloadable for vinyl cutting; original path geometry and
+small top-left Star of Life + NFC SVG. Setup pages show the CrashTap name beside
+it; emergency pages use a smaller icon and the emergency medical information label.
+The icon and icon with outlined text are downloadable for vinyl cutting; path geometry and
 transparent compound cutouts are preserved.
 
 The Worker sets CSP, no-referrer, noindex, nosniff, anti-framing, restricted
@@ -457,9 +458,9 @@ Selection criteria that actually matter (not length — there is no byte pressur
 The technology only works if someone thinks to look.
 
 - **Star of Life** symbol (blue six-pointed star, Rod of Asclepius; public domain, US NHTSA work) + NFC wave icon + "tap phone here"
-- Provided artwork: `src/static/assets/emergency-nfc.svg`, also downloadable from
-  the tag writer. One colour, transparent 70 x 40 mm canvas, closed filled paths
-  and real compound cutouts, with no fonts or strokes. Suitable for vinyl cutting;
+- Provided artwork: `icon.svg` and `icon-text-path.svg`, also downloadable from
+  the tag writer. One colour, transparent 30 x 30 mm and 40 x 10 mm canvases,
+  filled paths and real compound cutouts, with no font dependencies or strokes. Suitable for vinyl cutting;
   preserve compound paths and use transfer tape. Test-cut before reducing its
   size, and add the "tap phone here" instruction and printed numbers separately.
 - **QR code of the same URL alongside** — genuinely worth it: not every phone has NFC on, cases interfere, and QR works with any camera

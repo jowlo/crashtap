@@ -114,6 +114,41 @@ test("emergency contacts are optional, capped at five, and validate every suppli
   );
 });
 
+test("optional physical, medical and care details validate without changing legacy profiles", () => {
+  const extended = {
+    ...profile(),
+    eyeColor: "Brown",
+    heightCm: 175.5,
+    weightKg: 70.25,
+    implants: ["Pacemaker"],
+    medicalHistory: "## History\n\nPrevious cardiac surgery.",
+    insuranceProvider: "Example health fund",
+    carePreferences: "Discuss treatment preferences with my emergency contact.",
+  };
+  assert.deepEqual(validateProfile(extended), extended);
+  assert.doesNotThrow(() => validateRiders([newRider(extended)]));
+  for (const edit of [
+    { heightCm: "175" },
+    { heightCm: 0 },
+    { heightCm: 301 },
+    { weightKg: -1 },
+    { weightKg: Infinity },
+    { weightKg: 1001 },
+    { implants: "Pacemaker" },
+    { implants: [""] },
+    { implants: Array.from({ length: 31 }, () => "Implant") },
+    { eyeColor: null },
+    { insuranceProvider: "" },
+    { medicalHistory: "x".repeat(10001) },
+    { carePreferences: "No\u0000control characters" },
+    { passportNumber: "Not allowed" },
+    { personalId: "Not allowed" },
+    { insurancePolicyNumber: "Not allowed" },
+  ]) {
+    assert.throws(() => validateProfile({ ...extended, ...edit }));
+  }
+});
+
 test("rejects malformed or duplicate tokens without echoing private values", () => {
   const rider = newRider(profile());
   for (const token of ["short", "../".repeat(7) + "x", "a".repeat(23)]) {

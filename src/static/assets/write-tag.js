@@ -10,6 +10,16 @@ const token = window.location.pathname.match(/^\/w\/([A-Za-z0-9_-]{22})$/)?.[1];
 let riderUrl;
 let operation;
 
+function makeQr(url) {
+  const qr = qrcode(0, "M");
+  qr.addData(url, "Byte");
+  qr.make();
+  return {
+    qr,
+    svg: qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true }),
+  };
+}
+
 if (!token) {
   status.textContent =
     "No valid rider link. Open the rider's emergency page and follow its footer link to write a tag.";
@@ -22,29 +32,80 @@ if (!token) {
   document.getElementById("phone-handoff").hidden = false;
   document.getElementById("writer-phone-link").href = writerUrl;
   const qrStatus = document.getElementById("writer-qr-status");
-  if (
-    /^(?:localhost|.*\.localhost|127\.[\d.]+|\[::1\])$/.test(
-      window.location.hostname,
-    )
-  ) {
+  const localOnly = /^(?:localhost|.*\.localhost|127\.[\d.]+|\[::1\])$/.test(
+    window.location.hostname,
+  );
+  if (localOnly) {
     qrStatus.textContent =
       "This is a local-only link. Open this page using your HTTPS tunnel or deployed domain before scanning from another device.";
   }
   try {
-    const qr = qrcode(0, "M");
-    qr.addData(writerUrl, "Byte");
-    qr.make();
-    document.getElementById("writer-qr").innerHTML = qr.createSvgTag({
-      cellSize: 4,
-      margin: 16,
-      scalable: true,
-    });
+    document.getElementById("writer-qr").innerHTML = makeQr(writerUrl).svg;
   } catch (error) {
     document.getElementById("writer-qr").hidden = true;
     qrStatus.textContent =
       "The QR code could not be generated. Open or copy the writer link below on your phone instead.";
     console.error(
       "NFC writer QR generation failed.",
+      error instanceof Error ? error.name : "UnknownError",
+    );
+  }
+  document.getElementById("emergency-qr-section").hidden = false;
+  const emergencyQr = document.getElementById("emergency-qr");
+  const emergencyQrStatus = document.getElementById("emergency-qr-status");
+  const pngDownload = document.getElementById("download-emergency-qr-png");
+  const svgDownload = document.getElementById("download-emergency-qr-svg");
+  if (localOnly) {
+    emergencyQrStatus.textContent =
+      "This is a local-only link. Open this writer using your final HTTPS domain before downloading or printing a QR code for use on another device.";
+  }
+  try {
+    const { qr, svg } = makeQr(riderUrl);
+    emergencyQr.innerHTML = svg;
+    svgDownload.href = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    svgDownload.hidden = false;
+    try {
+      const cellSize = 12;
+      const count = qr.getModuleCount();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = (count + 8) * cellSize;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("CanvasUnavailable");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = "#000";
+      for (let row = 0; row < count; row++) {
+        for (let column = 0; column < count; column++) {
+          if (qr.isDark(row, column)) {
+            context.fillRect(
+              (column + 4) * cellSize,
+              (row + 4) * cellSize,
+              cellSize,
+              cellSize,
+            );
+          }
+        }
+      }
+      const png = canvas.toDataURL("image/png");
+      if (!png.startsWith("data:image/png;base64,")) {
+        throw new Error("PngExportUnavailable");
+      }
+      pngDownload.href = png;
+      pngDownload.hidden = false;
+    } catch (error) {
+      emergencyQrStatus.textContent +=
+        " PNG download could not be generated. Download the SVG instead.";
+      console.error(
+        "Emergency-page PNG export failed.",
+        error instanceof Error ? error.name : "UnknownError",
+      );
+    }
+  } catch (error) {
+    emergencyQr.hidden = true;
+    emergencyQrStatus.textContent =
+      "The emergency QR code could not be generated. Use the emergency page link above instead.";
+    console.error(
+      "Emergency-page QR generation failed.",
       error instanceof Error ? error.name : "UnknownError",
     );
   }

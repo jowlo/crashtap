@@ -2,7 +2,7 @@
 
 **Essential information. One tap away.**
 
-CrashTap is a non-profit project that connects a small NFC tag to a readable
+CrashTap is an open-source project that connects a small NFC tag to a readable
 emergency information page. A tap can bring up the medical details someone has
 chosen to share and phone numbers for their emergency contacts, without an app,
 an account or a login prompt.
@@ -29,11 +29,20 @@ A profile contains a name, birth year, self-reported blood type and up to five
 optional emergency contacts. Allergies, medications and conditions can each be
 enabled separately. Additional notes support Markdown formatting.
 
+The default-off **Physical traits** switch below blood type lets you share eye
+color, height in centimetres and weight in kilograms. Implants, medical history,
+insurance-provider name and care/religious preferences each have their own switch
+after chronic illnesses. Additional notes are the final editable section.
+Only enabled, filled optional fields are published; disabling a switch removes
+its information when you save while preserving the unsaved draft.
+Passport, personal-ID and insurance-policy numbers are not supported fields.
+
 Medical fields start disabled and display **None** on the emergency page. Only
 leave them disabled when that is accurate; if unsure, enable the field and enter
 **Unknown**. Disabled notes and an empty contacts section are not shown.
 
-Notes support headings, lists, emphasis, code and links, up to 10,000 characters.
+Notes, medical history and care preferences support headings, lists, emphasis,
+code and links, up to 10,000 characters each.
 Raw HTML is escaped and images are not loaded.
 
 ## Simple by design
@@ -49,7 +58,7 @@ Raw HTML is escaped and images are not loaded.
 - **A small stack.** Cloudflare Workers renders the pages; D1 stores profiles
   and hashed invitation/editing credentials. Public assets contain no profiles.
 
-The interface uses a restrained monochrome design, readable self-hosted fonts
+The interface uses a restrained design with a red icon and wordmark, readable self-hosted fonts
 and automatic system dark mode.
 
 ## Tags and phones
@@ -61,13 +70,20 @@ switched on and an HTTPS connection. Starting on a computer? Expand
 **On your Computer? Continue on your phone!** on the writer page, then scan its
 QR code to continue on your phone.
 
+The writer also generates a separate **emergency-page QR code**, downloadable
+as PNG or SVG. Print it instead of an NFC tag or alongside one: both open the
+same public emergency URL. The phone-handoff QR opens the writer, not the
+emergency page. Both QR codes are generated locally, without an external service.
+Use your final HTTPS domain before printing; internet access is still required.
+
 Reading works in a normal browser on phones that support NFC web links,
 including compatible iPhones. Chrome on Android is needed for writing, not
 reading.
 
 Write real tags using the final HTTPS domain, not a temporary tunnel address.
 Tags remain rewritable; test them after mounting and check them periodically.
-The [vinyl-cut SVG artwork](src/static/assets/emergency-nfc.svg) is included.
+The vinyl-cut SVG artwork is included as an [icon](icon.svg) and an
+[icon with outlined text](icon-text-path.svg).
 
 ## Privacy and limitations
 
@@ -77,7 +93,7 @@ but links, screenshots and copies can still be shared.
 
 Publish only information you are comfortable making public, and get contacts'
 consent before adding their phone numbers. Do not include an address, full date
-of birth, insurance number, location or itinerary. Keep editing and invitation
+of birth, passport/personal-ID number, insurance-policy number, location or itinerary. Keep editing and invitation
 links private.
 
 CrashTap is not a medical service or emergency alert system. It does not call

@@ -74,6 +74,8 @@ async function workspace() {
   for (const path of [
     "package.json",
     "wrangler.jsonc",
+    "icon.svg",
+    "icon-text-path.svg",
     "src",
     "lib",
     "scripts",
@@ -224,15 +226,21 @@ test(
       assert.ok(html.includes("&lt;img"));
       assert.ok(html.includes("&lt;script&gt;"));
       assert.ok(!/<script\b/.test(html));
-      assert.equal((html.match(/<img\b/g) ?? []).length, 1);
+      assert.equal((html.match(/<img\b/g) ?? []).length, 0);
       assert.match(
         html,
-        /<header class="site-header">\s*<a href="\/" aria-label="CrashTap home"><img[^>]+src="\/assets\/emergency-nfc\.svg"[^>]+alt="Star of Life and NFC contactless symbol"[^>]*><\/a>/,
+        /<header class="site-header">\s*<a class="brand" href="\/" aria-label="CrashTap home"><span class="brand-icon" aria-hidden="true"><\/span><\/a>\s*<p class="eyebrow">Emergency medical information<\/p>/,
       );
+      assert.ok(!html.includes('class="brand-name"'));
       assert.equal((html.match(/href="tel:/g) ?? []).length, 2);
       assert.ok(html.includes('href="tel:+447700900001"'));
       assert.ok(html.includes('name="referrer" content="no-referrer"'));
       assert.ok(html.includes(`href="/w/${rider.token}"`));
+      assert.ok(
+        html.includes(
+          `<nav class="page-links tag-tools" aria-label="Tag tools"><a class="landing-button" href="/w/${rider.token}">Create an NFC tag or QR code linked to this information</a></nav>`,
+        ),
+      );
       assert.ok(html.includes("noindex, nofollow, noarchive, nosnippet"));
       assert.ok(!html.includes("<One>"));
       assert.deepEqual((await readdir(join(directory, "dist"))).sort(), [
@@ -553,6 +561,13 @@ test(
       const updated = {
         ...fakeProfile,
         name: "Changed without rewriting NFC",
+        eyeColor: "Brown",
+        heightCm: 175.5,
+        weightKg: 70.25,
+        implants: ["Pacemaker"],
+        medicalHistory: "**Previous surgery**",
+        insuranceProvider: "Example health fund",
+        carePreferences: "**Discuss preferences**",
         notes:
           "## Instructions\n\n**Call** an emergency contact.\n\n- Stay nearby.",
       };
@@ -571,6 +586,24 @@ test(
       assert.ok(updatedHtml.includes(updated.name));
       assert.ok(updatedHtml.includes("<h2>Additional notes</h2>"));
       assert.ok(updatedHtml.includes("<strong>Call</strong>"));
+      assert.ok(updatedHtml.includes("<dd>175.5 cm</dd>"));
+      assert.ok(updatedHtml.includes("<h2>Implants</h2>"));
+      assert.ok(updatedHtml.includes("<strong>Previous surgery</strong>"));
+      assert.ok(updatedHtml.includes("Example health fund"));
+      assert.ok(updatedHtml.includes("<strong>Discuss preferences</strong>"));
+      assert.deepEqual(
+        (
+          await (
+            await request(
+              `/m/${tag.tagToken}/data`,
+              "GET",
+              undefined,
+              tag.editToken,
+            )
+          ).json()
+        ).profile,
+        updated,
+      );
       assert.ok(!/<script\b/.test(updatedHtml));
       const saved = await request(
         `/m/${tag.tagToken}/data`,
@@ -950,16 +983,19 @@ test(
       assert.match(legacyVerified.stdout, /Verified:/);
       const css = await (await fetch(`${base}/assets/style.css`)).text();
       assert.match(css, /prefers-color-scheme: dark/);
-      const image = await fetch(`${base}/assets/emergency-nfc.svg`);
-      assert.equal(image.status, 200);
-      assert.match(image.headers.get("content-type"), /^image\/svg\+xml/);
-      const svg = await image.text();
-      assert.ok(svg.includes("<path"));
-      assert.ok(
-        !/<(?:text|image|rect|mask|script)\b|\bstroke\s*=|\bfilter\s*=/.test(
-          svg,
-        ),
-      );
+      for (const file of ["icon.svg", "icon-text-path.svg"]) {
+        const image = await fetch(`${base}/assets/${file}`);
+        assert.equal(image.status, 200);
+        assert.match(image.headers.get("content-type"), /^image\/svg\+xml/);
+        const svg = await image.text();
+        assert.equal(svg, await readFile(join(root, file), "utf8"));
+        assert.ok(svg.includes("<path"));
+        assert.ok(
+          !/<(?:text|image|rect|mask|script)\b|\bstroke\s*=|\bfilter\s*=|inkscape:|sodipodi:/.test(
+            svg,
+          ),
+        );
+      }
     } finally {
       if (child && child.exitCode === null) {
         child.kill("SIGTERM");

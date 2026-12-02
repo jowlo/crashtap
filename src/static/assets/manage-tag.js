@@ -5,7 +5,14 @@ const contactContainer = document.getElementById("contacts");
 const addContactButton = document.getElementById("add-contact");
 const contacts = [];
 const medicalFields = ["allergies", "medications", "conditions"];
-const optionalFields = [...medicalFields, "notes"];
+const physicalFields = ["eyeColor", "heightCm", "weightKg"];
+const detailFields = [
+  "implants",
+  "medicalHistory",
+  "insuranceProvider",
+  "carePreferences",
+];
+const optionalFields = [...medicalFields, ...detailFields, "notes"];
 let nextContactId = 0;
 const creating = form.dataset.mode === "create";
 const path = window.location.pathname;
@@ -27,7 +34,14 @@ function controls() {
     const enabled = input(`${name}-enabled`);
     enabled.disabled = fields.disabled;
     input(name).disabled = fields.disabled || !enabled.checked;
-    input(name).required = enabled.checked;
+    input(name).required = enabled.checked && !detailFields.includes(name);
+  }
+  const physicalEnabled = input("physical-traits-enabled");
+  physicalEnabled.disabled = fields.disabled;
+  input("physical-traits").hidden = !physicalEnabled.checked;
+  for (const name of physicalFields) {
+    input(name).disabled = fields.disabled || !physicalEnabled.checked;
+    input(name).required = false;
   }
   if (!creating) {
     document.getElementById("confirm-delete").disabled =
@@ -156,6 +170,17 @@ for (const name of optionalFields) {
     if (input(`${name}-enabled`).checked) input(name).focus();
   });
 }
+input("physical-traits-enabled").addEventListener("change", () => {
+  controls();
+  if (input("physical-traits-enabled").checked) input("eyeColor").focus();
+});
+
+function lines(name) {
+  return input(name)
+    .value.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
 
 function readProfile() {
   return {
@@ -165,16 +190,34 @@ function readProfile() {
     ...Object.fromEntries(
       medicalFields.map((name) => [
         name,
-        input(`${name}-enabled`).checked
-          ? input(name)
-              .value.split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter(Boolean)
-          : [],
+        input(`${name}-enabled`).checked ? lines(name) : [],
       ]),
     ),
     ...(input("notes-enabled").checked
       ? { notes: input("notes").value.trim() }
+      : {}),
+    ...Object.fromEntries(
+      detailFields
+        .filter(
+          (name) =>
+            input(`${name}-enabled`).checked && input(name).value.trim() !== "",
+        )
+        .map((name) => [
+          name,
+          name === "implants" ? lines(name) : input(name).value.trim(),
+        ]),
+    ),
+    ...(input("physical-traits-enabled").checked
+      ? Object.fromEntries(
+          physicalFields
+            .filter((name) => input(name).value.trim() !== "")
+            .map((name) => [
+              name,
+              name === "heightCm" || name === "weightKg"
+                ? Number(input(name).value)
+                : input(name).value.trim(),
+            ]),
+        )
       : {}),
     contacts: contacts.map(({ inputs }) =>
       Object.fromEntries(
@@ -196,6 +239,19 @@ function fillProfile(profile) {
   }
   input("notes").value = profile.notes ?? "";
   input("notes-enabled").checked = Boolean(profile.notes?.trim());
+  for (const name of [...physicalFields, ...detailFields]) {
+    input(name).value =
+      name === "implants"
+        ? (profile[name] ?? []).join("\n")
+        : String(profile[name] ?? "");
+  }
+  for (const name of detailFields) {
+    input(`${name}-enabled`).checked =
+      String(profile[name] ?? "").trim() !== "";
+  }
+  input("physical-traits-enabled").checked = physicalFields.some(
+    (name) => String(profile[name] ?? "").trim() !== "",
+  );
   for (const contact of profile.contacts) addContact(contact);
 }
 

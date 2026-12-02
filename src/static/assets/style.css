@@ -53,6 +53,7 @@
   --muted: #606060;
   --line: #d7d7d7;
   --surface: #f5f5f5;
+  --brand: #d45757;
   font-family:
     "Atkinson Hyperlegible",
     "Segoe UI",
@@ -182,11 +183,19 @@ main {
   list-style: none;
 }
 .supported-tags li {
+  margin: 0;
+}
+.supported-tags a {
+  display: block;
   padding: 0.55rem 0.8rem;
   border: 1px solid var(--line);
   border-radius: 0.4rem;
   font-weight: 700;
-  margin: 0;
+  text-decoration: none;
+}
+.supported-tags a:hover,
+.supported-tags a:focus-visible {
+  text-decoration: underline;
 }
 .landing-purpose {
   padding: clamp(1.25rem, 4vw, 2.5rem);
@@ -224,15 +233,37 @@ main {
 }
 .site-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   margin: 0.25rem 0 2.5rem;
 }
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--brand);
+  text-decoration: none;
+}
 .brand-icon {
   display: block;
   width: 2.75rem;
-  height: auto;
-  filter: grayscale(1) brightness(0);
+  height: 2.75rem;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask: url("/assets/icon.svg") center / contain no-repeat;
+  mask: url("/assets/icon.svg") center / contain no-repeat;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.brand-name {
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.emergency-page .brand-icon {
+  width: 2.4rem;
+  height: 2.4rem;
 }
 .eyebrow {
   font-size: 0.75rem;
@@ -438,6 +469,10 @@ a {
 }
 .page-links {
   font-size: 0.9rem;
+}
+.tag-tools {
+  justify-content: center;
+  text-align: center;
 }
 footer {
   font-size: 0.8rem;
@@ -657,9 +692,7 @@ select:focus-visible {
     --muted: #aaa;
     --line: #414141;
     --surface: #1b1b1b;
-  }
-  .brand-icon {
-    filter: grayscale(1) brightness(0) invert(1);
+    --brand: #b84242;
   }
 }
 @media print {
@@ -670,14 +703,12 @@ select:focus-visible {
     --muted: #444;
     --line: #bbb;
     --surface: #fff;
+    --brand: #000;
     font-size: 14pt;
   }
   main {
     max-width: none;
     padding: 0;
-  }
-  .brand-icon {
-    filter: grayscale(1) brightness(0);
   }
   section,
   .contact {
