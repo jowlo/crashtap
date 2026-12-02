@@ -148,6 +148,10 @@ test("homepage and FAQ work without D1 or JavaScript; only GET and HEAD are acce
     /<svg\b[^>]*fill="currentColor"[^>]*aria-hidden="true"/,
   );
   assert.equal(repositoryLink[2].replace(/<[^>]*>/g, "").trim(), "");
+  assert.match(
+    footer,
+    /<div class="landing-footer-links">[\s\S]*class="repository-link"[\s\S]*<a class="landing-button ko-fi-link" href="https:\/\/ko-fi\.com\/I5K62BOXTQ" aria-label="Support CrashTap on Ko-fi" rel="noreferrer">Ko-fi<\/a>\s*<\/div>/,
+  );
   assert.ok(!html.includes(token));
   for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
     assert.ok(html.includes(`id="${id}"`), `Missing section for #${id}.`);

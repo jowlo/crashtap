@@ -498,6 +498,18 @@ footer p + p {
   justify-content: space-between;
   gap: 1rem;
 }
+.landing-footer-links {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+.ko-fi-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+}
 .repository-link {
   display: inline-flex;
   align-items: center;
