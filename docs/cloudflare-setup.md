@@ -229,10 +229,37 @@ using `npm run db:migrate` locally or `npm run db:migrate -- --remote` before
 deploying. It preserves profiles, credentials and existing invitation state.
 
 No accounts or Google/Apple login are required. The owner must save the full
-management link. Its secret is a URL fragment, not part of the HTTP navigation
-URL; the management script authenticates profile API calls with a bearer header.
+management link. The encryption secret is a URL fragment, not part of HTTP
+requests. The editing credential is the `k` query parameter on new links;
+the management script authenticates API calls with that credential in a bearer header.
 Only hashes of invite/edit secrets are stored in D1. Anyone holding a full edit
 link can change or delete that one profile; never write it to the NFC tag/QR.
+
+New profiles are encrypted and decrypted only in the browser, using AES-256-GCM
+from `@noble/ciphers` and native Web Crypto PBKDF2-SHA-256 (600,000 iterations).
+A random 128-bit secret is represented by 22 URL-safe characters; PBKDF2 derives
+a 256-bit AES key without increasing its entropy. Each save uses a fresh 16-byte
+salt and 12-byte IV. D1 stores a versioned ciphertext envelope, never the key.
+New profile API writes reject plaintext. Existing plaintext profiles remain
+readable only to allow an explicit browser migration.
+
+Before deploying this version, apply `0003_short_tag_tokens.sql` with
+`npm run db:migrate -- --remote` (or omit `--remote` for local development).
+It preserves existing profiles, editing hashes and timestamps while accepting
+both new 12-character random tag IDs and legacy 22-character IDs. It does not
+encrypt any profiles: owners must migrate those through the browser.
+
+Complete read/writer links are `/r/TOKEN#KEY` and `/w/TOKEN#KEY`; private edit
+links are `/m/TOKEN?k=EDIT_SECRET#KEY`. The encryption secret stays in the fragment;
+the manage credential in the query reaches the server and may appear in proxy
+logs. Keep invocation logging disabled and never share a manage link.
+Preserve the entire fragment in NFC
+and QR records. The editor requires a key backup before creation or migration.
+Migrating a legacy profile preserves its token but requires rewriting every tag
+and QR with the keyed link. Previously cached pages and backups can retain
+plaintext. Lost keys cannot be recovered; administrator credential replacement
+does not recover a key. Hosting code and the reading device must still be trusted.
+Chat providers can read complete links shared through their services.
 
 The `/w/<tagtoken>` writer includes a collapsed
 **On your Computer? Continue on your phone!** section for desktop users. Expand
@@ -288,16 +315,17 @@ The Worker renders `/r/<tagtoken>` on access and applies CSP, no-referrer,
 noindex, nosniff, anti-framing, restricted permissions and HSTS to dynamic
 responses, including errors. `src/static/_headers` protects static assets;
 static header rules do not apply to Worker-generated responses.
-Only creation, management and writer pages permit same-origin scripts.
+Creation, management, writer and encrypted emergency pages permit same-origin scripts.
 Atkinson Hyperlegible regular/bold fonts are served from the same origin under
 the bundled SIL Open Font License, with system-font fallback and non-blocking
 font loading. CSP permits only same-origin fonts; no requests to Google are made.
-Creation/management also permit same-origin API requests; those pages and APIs
+Creation/management/encrypted readers also permit same-origin API requests; those pages and APIs
 are `no-store`. Unknown public routes return identical script-free 404s.
 The management shell itself is generic and includes no profile data until the
 edit secret has authenticated an API request.
 
-Rider HTML and most assets can be reused by a browser for ten minutes.
+Encrypted emergency HTML and ciphertext APIs use `no-store`. Legacy plaintext
+rider HTML and most assets can be reused by a browser for ten minutes.
 Stylesheets and the profile editor script use versioned URLs and
 `private, no-cache`, allowing storage but requiring revalidation so interface
 updates appear on reload. Previously loaded
@@ -348,8 +376,8 @@ before applying it; shrinking can make the NFC cutouts and lettering hard to wee
 Choose vinyl that contrasts with the mounting surface. Add the human-readable
 instruction, printed phone numbers and rider-specific QR separately.
 
-The browser writer needs JavaScript only on its separate writer page; emergency
-pages need none. It requires HTTPS and Web NFC support, available in Chrome on
+The browser writer and encrypted emergency reader require JavaScript. The writer
+requires HTTPS and Web NFC support, available in Chrome on
 Android, not desktop Chrome, Firefox or iPhone Safari. If unsupported, use an
 NFC-writing app (for example NFC Tools by Wakdev or NXP TagWriter) and write the
 same URL as a single URL/URI record. No app is needed to read the finished tag.
@@ -365,7 +393,7 @@ NDEF records, photos and Twiceme integration remain deferred as in the design.
 
 ## 7. Editing, lost links and removal
 
-The owner opens their full `/m/<tagtoken>#<edittoken>` link and saves changes.
+The owner opens their full `/m/<tagtoken>?k=<edittoken>#<key>` link and saves changes.
 The public token stays stable, even when medical/contact data changes.
 No NFC rewrite or deployment is needed. There is no routine public-token rotation.
 Two physical stickers using this same URL share its profile; separate editable
@@ -379,6 +407,9 @@ npm run admin -- edit-link TAG_TOKEN --yes --remote
 ```
 
 Save and privately deliver the new full edit link after checking the recipient.
+The CLI can replace only the editing credential. Combine the replacement secret
+with the owner's existing decryption key using the fragment format above.
+Without a key backup or a complete read link, encrypted information is unrecoverable.
 Previous edit links stop authenticating immediately; the public URL is unchanged.
 There is no automatic email/account recovery. Public tokens, edit links and invite
 links have different purposes: public URLs cannot grant editing access.

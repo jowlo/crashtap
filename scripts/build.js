@@ -1,4 +1,5 @@
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { build } from "esbuild";
 
 const output = new URL("../dist/", import.meta.url);
 
@@ -24,6 +25,28 @@ try {
     new URL("assets/favicon.svg", output),
     icon.replace("<svg ", '<svg fill="#d45757" '),
   );
+  await build({
+    entryPoints: [
+      new URL("../src/browser/crypto.js", import.meta.url).pathname,
+    ],
+    outfile: new URL("assets/profile-crypto.js", output).pathname,
+    bundle: true,
+    format: "iife",
+    globalName: "CrashTapCrypto",
+    platform: "browser",
+    target: "es2020",
+    minify: true,
+  });
+  await build({
+    entryPoints: [
+      new URL("../src/browser/read-profile.js", import.meta.url).pathname,
+    ],
+    outfile: new URL("assets/read-profile.js", output).pathname,
+    bundle: true,
+    platform: "browser",
+    target: "es2020",
+    minify: true,
+  });
   await cp(
     new URL("../node_modules/qrcode-generator/dist/qrcode.js", import.meta.url),
     new URL("assets/qrcode.js", output),

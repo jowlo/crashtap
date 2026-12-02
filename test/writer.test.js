@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import jsQR from "jsqr";
 import worker from "../src/worker.js";
+import * as profileCrypto from "../src/browser/crypto.js";
 
 const qrSource = await readFile(
   new URL("../node_modules/qrcode-generator/dist/qrcode.js", import.meta.url),
@@ -96,6 +97,8 @@ function writer({
   secure = true,
   qrAvailable = true,
   canvasAvailable = true,
+  hash = "#unused-fragment",
+  encrypted = false,
 } = {}) {
   const elements = new Map();
   for (const id of [
@@ -130,6 +133,7 @@ function writer({
         "download-emergency-qr-svg",
       ].includes(id),
       checked: false,
+      dataset: { encrypted: String(encrypted) },
       textContent: "",
       innerHTML: "",
       listeners: {},
@@ -142,62 +146,88 @@ function writer({
   let canvas;
   let pixels;
   const errors = [];
-  runInNewContext(qrAvailable ? `${qrSource}\n${source}` : source, {
-    document: {
-      getElementById: (id) => elements.get(id),
-      createElement() {
-        canvas = {
-          width: 0,
-          height: 0,
-          getContext() {
-            if (!canvasAvailable) return null;
-            pixels = new Uint8ClampedArray(canvas.width * canvas.height * 4);
-            return {
-              fillStyle: "",
-              fillRect(left, top, width, height) {
-                const shade = this.fillStyle === "#fff" ? 255 : 0;
-                for (let y = top; y < top + height; y++) {
-                  for (let x = left; x < left + width; x++) {
-                    const offset = (y * canvas.width + x) * 4;
-                    pixels[offset] =
-                      pixels[offset + 1] =
-                      pixels[offset + 2] =
-                        shade;
-                    pixels[offset + 3] = 255;
+  const ready = runInNewContext(
+    qrAvailable ? `${qrSource}\n${source}` : source,
+    {
+      CrashTapCrypto: profileCrypto,
+      document: {
+        getElementById: (id) => elements.get(id),
+        querySelector: () => ({ textContent: "" }),
+        createElement() {
+          canvas = {
+            width: 0,
+            height: 0,
+            getContext() {
+              if (!canvasAvailable) return null;
+              pixels = new Uint8ClampedArray(canvas.width * canvas.height * 4);
+              return {
+                fillStyle: "",
+                fillRect(left, top, width, height) {
+                  const shade = this.fillStyle === "#fff" ? 255 : 0;
+                  for (let y = top; y < top + height; y++) {
+                    for (let x = left; x < left + width; x++) {
+                      const offset = (y * canvas.width + x) * 4;
+                      pixels[offset] =
+                        pixels[offset + 1] =
+                        pixels[offset + 2] =
+                          shade;
+                      pixels[offset + 3] = 255;
+                    }
                   }
-                }
+                },
+              };
+            },
+            toDataURL(type) {
+              return `data:${type};base64,fixture`;
+            },
+          };
+          return canvas;
+        },
+      },
+      window: {
+        location: {
+          origin,
+          hostname: new URL(origin).hostname,
+          pathname: path,
+          search: "?unused-query=1",
+          hash,
+        },
+        isSecureContext: secure,
+        NDEFReader: Reader,
+      },
+      AbortController,
+      AbortSignal,
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            profile: await profileCrypto.encryptProfile(
+              {
+                name: "Encrypted writer example",
+                birthYear: 1990,
+                bloodType: "Unknown",
+                allergies: [],
+                medications: [],
+                conditions: [],
+                contacts: [],
               },
-            };
-          },
-          toDataURL(type) {
-            return `data:${type};base64,fixture`;
-          },
-        };
-        return canvas;
+              profileCrypto.readKey(hash),
+            ),
+          }),
+          { headers: { "Content-Type": "application/json" } },
+        ),
+      console: { error: (...args) => errors.push(args) },
+      setTimeout(callback) {
+        onTimeout = callback;
+        return 1;
+      },
+      clearTimeout() {
+        onTimeout = undefined;
       },
     },
-    window: {
-      location: {
-        origin,
-        hostname: new URL(origin).hostname,
-        pathname: path,
-        search: "?unused-query=1",
-        hash: "#unused-fragment",
-      },
-      isSecureContext: secure,
-      NDEFReader: Reader,
-    },
-    AbortController,
-    console: { error: (...args) => errors.push(args) },
-    setTimeout(callback) {
-      onTimeout = callback;
-      return 1;
-    },
-    clearTimeout() {
-      onTimeout = undefined;
-    },
-  });
+  );
+
   return {
+    ready,
     get: (id) => elements.get(id),
     errors,
     pngPixels: () => pixels,
@@ -210,6 +240,36 @@ function writer({
     timeout: () => onTimeout(),
   };
 }
+
+test("encrypted NFC and both QR links retain only the decryption key; missing keys cannot produce unusable tags", async () => {
+  const key = profileCrypto.generateKey();
+  let record;
+  class Reader {
+    async write(value) {
+      record = value;
+    }
+  }
+  const browser = writer({ Reader, hash: `#${key}`, encrypted: true });
+  await browser.ready;
+  assert.equal(browser.get("rider-link").href, `${riderUrl}#${key}`);
+  assert.equal(
+    decodeSvg(browser.get("emergency-qr").innerHTML),
+    `${riderUrl}#${key}`,
+  );
+  assert.equal(
+    decodeSvg(browser.get("writer-qr").innerHTML),
+    `${riderUrl.replace("/r/", "/w/")}#${key}`,
+  );
+  browser.confirm();
+  await browser.click("write-tag");
+  assert.deepEqual(JSON.parse(JSON.stringify(record)), {
+    records: [{ recordType: "url", data: `${riderUrl}#${key}` }],
+  });
+  const missing = writer({ Reader, hash: "", encrypted: true });
+  assert.equal(missing.get("write-controls").hidden, true);
+  assert.equal(missing.get("emergency-qr-section").hidden, true);
+  assert.match(missing.get("write-status").textContent, /decryption key/);
+});
 
 function decodeSvg(svg) {
   const size = Number(svg.match(/viewBox="0 0 (\d+) \d+"/)[1]);

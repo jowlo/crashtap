@@ -1,6 +1,11 @@
-import { hashSecret, randomToken, validateProfile } from "../lib/profile.js";
+import { hashSecret, randomToken } from "../lib/profile.js";
+import {
+  isEncryptedProfile,
+  validateEncryptedProfile,
+} from "../lib/encrypted-profile.js";
 import {
   emergencyPage,
+  encryptedEmergencyPage,
   invitationUnavailablePage,
   landingPage,
   managementPage,
@@ -11,7 +16,7 @@ import {
 
 const CSP =
   "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const MAX_BODY_BYTES = 65536;
+const MAX_BODY_BYTES = 131072;
 const AVAILABLE_INVITE =
   "revoked_at IS NULL AND consumed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)";
 
@@ -108,7 +113,7 @@ function profileFrom(body, creating = false) {
   if (creating && body.consent !== true)
     throw new HttpError(400, "Consent is required before publishing.");
   try {
-    return validateProfile(body.profile);
+    return validateEncryptedProfile(body.profile);
   } catch (error) {
     throw new HttpError(400, error.message);
   }
@@ -130,10 +135,13 @@ async function route(request, env) {
     if (!read) throw new HttpError(405, "Method not allowed.");
     return response(landingPage(), { cache: "private, max-age=600" });
   }
-  const publicRoute = pathname.match(/^\/([rw])\/([A-Za-z0-9_-]{22})$/);
+  const publicRoute = pathname.match(
+    /^\/([rw])\/((?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{22}))(\/data)?$/,
+  );
   if (publicRoute) {
     if (!read) throw new HttpError(405, "Method not allowed.");
-    const [, action, token] = publicRoute;
+    const [, action, token, data] = publicRoute;
+    if (data && action !== "r") return notFound();
     const tag = await env.DB.prepare(
       "SELECT profile_json FROM tags WHERE token = ?",
     )
@@ -141,11 +149,29 @@ async function route(request, env) {
       .first();
     if (!tag) return notFound();
     const profile = JSON.parse(tag.profile_json);
+    const encrypted = isEncryptedProfile(profile);
+    if (data) {
+      if (!encrypted) return notFound();
+      return response(
+        { profile: validateEncryptedProfile(profile) },
+        { json: true },
+      );
+    }
     return action === "r"
-      ? response(emergencyPage(profile, token), {
-          cache: "private, max-age=600",
-        })
-      : response(writerPage(profile.name), { scripts: true });
+      ? response(
+          encrypted ? encryptedEmergencyPage() : emergencyPage(profile, token),
+          {
+            cache: encrypted ? "no-store" : "private, max-age=600",
+            scripts: encrypted,
+          },
+        )
+      : response(
+          writerPage(
+            encrypted ? "Encrypted emergency profile" : profile.name,
+            encrypted,
+          ),
+          { scripts: true },
+        );
   }
 
   const inviteRoute = pathname.match(/^\/c\/([A-Za-z0-9_-]{43})$/);
@@ -166,7 +192,7 @@ async function route(request, env) {
       throw new HttpError(405, "Method not allowed.");
     requireOrigin(request);
     const profile = profileFrom(await jsonBody(request), true);
-    const tagToken = randomToken();
+    const tagToken = randomToken(9);
     const editToken = randomToken(32);
     const editHash = await hashSecret(editToken);
     // Atomically consume single-use invites; reusable invites stay available until revoked.
@@ -199,7 +225,9 @@ async function route(request, env) {
     return response({ tagToken, editToken }, { status: 201, json: true });
   }
 
-  const manageRoute = pathname.match(/^\/m\/([A-Za-z0-9_-]{22})(\/data)?$/);
+  const manageRoute = pathname.match(
+    /^\/m\/((?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{22}))(\/data)?$/,
+  );
   if (manageRoute) {
     const [, token, data] = manageRoute;
     if (!data) {

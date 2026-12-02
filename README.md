@@ -7,13 +7,22 @@ emergency information page. A tap can bring up the medical details someone has
 chosen to share and phone numbers for their emergency contacts, without an app,
 an account or a login prompt.
 
+**Profile details are encrypted on-device using AES-GCM with a 256-bit key and
+stored only encrypted for new and migrated profiles.** Only someone with the
+complete links given to the owner, an NFC tag or QR code containing the secret,
+or a saved key backup can decrypt them. If every copy of those links, tags,
+QR codes and backups is lost, the encrypted details cannot be recovered—not
+even by the administrator. Anyone who already copied a complete link can still
+read the profile. Previously retained plaintext copies of legacy profiles are
+not retroactively protected by migration.
+
 [Visit CrashTap](https://crashtap.cc/) |
 [Cloudflare setup guide](docs/cloudflare-setup.md)
 
 ## How it works
 
 1. **Create your page.** Open an invitation link, choose what to share and save
-   your private editing link.
+   your decryption-key backup and complete private editing link.
 2. **Write your tag.** Use Chrome on an NFC-enabled Android phone to write the
    public page's URL onto a supported tag.
 3. **Tap to read.** An NFC-capable phone opens the emergency page in its browser,
@@ -51,12 +60,14 @@ Raw HTML is escaped and images are not loaded.
   link somewhere secure: anyone holding it can edit or delete that profile.
 - **Invite-only creation.** Administrators issue single-use invitations or
   reusable, revocable signup links.
-- **Plain emergency pages.** Reading requires no JavaScript, cookies or login.
+- **Browser-encrypted profiles.** Reading encrypted profiles requires JavaScript,
+  internet access and the complete keyed link, but no cookies or login.
   There are no advertising or analytics scripts.
 - **Self-hosted assets.** Fonts, styles, icons and the phone-handoff QR generator
   are served by the site itself, not third-party services.
 - **A small stack.** Cloudflare Workers renders the pages; D1 stores profiles
-  and hashed invitation/editing credentials. Public assets contain no profiles.
+  and hashed invitation/editing credentials. D1 stores ciphertext for encrypted
+  profiles; public assets contain no profiles.
 
 The interface uses a restrained design with a red icon and wordmark, readable self-hosted fonts
 and automatic system dark mode.
@@ -86,6 +97,40 @@ The vinyl-cut SVG artwork is included as an [icon](icon.svg) and an
 [icon with outlined text](icon-text-path.svg).
 
 ## Privacy and limitations
+
+### Browser encryption and complete links
+
+New profiles are encrypted using AES-256-GCM from `@noble/ciphers`.
+A cryptographically random 16-byte secret becomes a 22-character base64url
+fragment on the read and writer links: `/r/TOKEN#KEY` and `/w/TOKEN#KEY`.
+Native Web Crypto PBKDF2-SHA-256 derives a 256-bit AES key using 600,000
+iterations and a fresh 16-byte salt on every save; the secret still has
+**128 bits of entropy**, not 256. Do not replace it with a password.
+A fresh 12-byte IV and authenticated version marker protect every save.
+The server receives only the version, salt, IV and authenticated ciphertext.
+
+New public tag IDs are 12-character random identifiers (72 bits); legacy
+22-character IDs remain supported. This identifier locates the encrypted record
+and is not its decryption key. Editing credentials remain 256-bit random secrets.
+
+Private editing links use `/m/TOKEN?k=EDIT_SECRET#KEY`, keeping the
+editing credential separate from the decryption secret. Normal HTTP requests
+omit URL fragments; the manage credential in `k` is sent during navigation
+and can appear in server/proxy logs. Keep invocation logging disabled, HTTPS,
+`no-referrer` and `no-store`. Browser history, bookmarks, backups and chat services can
+still contain the complete secret-bearing link. There is no key recovery:
+an administrator can replace the editing credential but must combine it with
+your existing backed-up key. No keys are stored in cookies or local storage.
+
+Legacy plaintext profiles remain readable until explicitly migrated from their
+editing page. Migration requires a key backup and acknowledgment before saving.
+The public token stays unchanged, but **all NFC tags and QR codes must be rewritten**
+to include the new fragment. Old stored copies, browser caches and D1 backups may
+still contain plaintext; migration cannot retroactively erase them.
+
+Encryption protects stored profile contents, not compromised devices or malicious
+JavaScript served by the hosting operator. There is no independent verification
+of the code delivered to a reader. Encrypted pages and their data use `no-store`.
 
 **Emergency information is public to anyone with the tag's URL.** Random links
 make profiles hard to guess, not private. There is no public profile directory,
@@ -144,6 +189,9 @@ npm test
 npm run check
 npm run build
 ```
+
+Browser integration tests use Playwright Chromium; install it with
+`npx playwright install chromium` before running the tests.
 
 Tests use fictional records and isolated temporary databases; they do not
 deploy to Cloudflare. Physical NFC writing still needs a phone and tag.
