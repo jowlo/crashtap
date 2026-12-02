@@ -184,6 +184,8 @@ async function page({
 } = {}) {
   const html = managementPage(mode);
   const elements = new Map();
+  const downloads = [];
+  const blobs = new Map();
   function element(tagName = "div") {
     let id;
     return {
@@ -227,6 +229,9 @@ async function page({
       focus() {
         this.focused = true;
       },
+      click() {
+        downloads.push({ name: this.download, blob: blobs.get(this.href) });
+      },
     };
   }
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
@@ -242,6 +247,7 @@ async function page({
     document: {
       getElementById: (id) => elements.get(id),
       createElement: element,
+      body: element("body"),
     },
     window: {
       location: {
@@ -262,6 +268,20 @@ async function page({
       },
     },
     AbortSignal,
+    Blob,
+    URL: {
+      createObjectURL(blob) {
+        const url = `blob:test/${downloads.length}`;
+        blobs.set(url, blob);
+        return url;
+      },
+      revokeObjectURL(url) {
+        blobs.delete(url);
+      },
+    },
+    setTimeout(callback) {
+      callback();
+    },
     fetch: async (url, options) => {
       const body = options.body ? JSON.parse(options.body) : undefined;
       calls.push({
@@ -285,12 +305,12 @@ async function page({
       });
     },
   });
-  elements.get("key-backup-confirmed").checked = true;
   return {
     get: (id) => elements.get(id),
     calls,
     navigated: () => navigated,
     copied: () => copied,
+    downloads,
     submit: () =>
       elements.get("profile-form").listeners.submit({ preventDefault() {} }),
   };
@@ -326,20 +346,21 @@ test("creation submits only consented profile fields and retains the returned ed
   assert.equal(browser.navigated(), `/m/${token}?k=${secret}#${testKey}`);
 });
 
-test("signup requires a key backup and sends only ciphertext; encrypted editing requires the same key", async () => {
+test("signup needs no backup acknowledgment and sends only ciphertext; encrypted editing requires the same key", async () => {
   const creating = await page({
     mode: "create",
     hash: "",
     replies: [{ tagToken: token, editToken: secret }],
   });
 
-  creating.get("key-backup-confirmed").checked = false;
+  assert.equal(creating.get("key-backup-confirmed"), undefined);
+  assert.equal(creating.get("download-key").disabled, true);
+  for (const name of ["name", "birthYear", "bloodType"])
+    creating.get(name).value = String(profile[name]);
+  creating.get("consent").checked = true;
   await creating.submit();
-  assert.equal(creating.calls.length, 0);
-  assert.match(
-    creating.get("form-status").textContent,
-    /decryption-key backup/,
-  );
+  assert.equal(creating.calls.length, 1);
+  assert.equal(creating.navigated(), `/m/${token}?k=${secret}#${testKey}`);
   const encrypted = await profileCrypto.encryptProfile(profile, testKey);
   const editing = await page({
     hash: `#${testKey}`,
@@ -368,6 +389,56 @@ test("signup requires a key backup and sends only ciphertext; encrypted editing 
       invalid.get("form-status").textContent,
       /decryption key|decrypted/,
     );
+  }
+});
+test("key backups contain the full private management URL and leave the status unchanged", async () => {
+  for (const stored of [
+    profile,
+    await profileCrypto.encryptProfile(profile, testKey),
+  ]) {
+    const browser = await page({
+      hash: `#${testKey}`,
+      search: `?k=${secret}`,
+      replies: [{ profile: stored }],
+    });
+    assert.equal(browser.get("download-key").disabled, false);
+    assert.equal(browser.get("encryption-panel").hidden, false);
+    const status = browser.get("form-status").textContent;
+    browser.get("download-key").listeners.click();
+    assert.equal(browser.downloads.length, 1);
+    assert.equal(browser.downloads[0].name, "crashtap-decryption-key.txt");
+    const backup = await browser.downloads[0].blob.text();
+    assert.ok(backup.includes(`CrashTap decryption key: ${testKey}`));
+    assert.ok(
+      backup.includes(
+        `Private management URL: https://ice.example/m/${token}?k=${secret}#${testKey}`,
+      ),
+    );
+    assert.equal(browser.get("form-status").textContent, status);
+  }
+});
+
+test("profile forms put key guidance in a card and the sharing warning below identity", () => {
+  for (const mode of ["create", "manage"]) {
+    const html = managementPage(mode);
+    assert.match(
+      html,
+      /<section id="encryption-panel" class="key-card" aria-labelledby="encryption-title">/,
+    );
+    assert.ok(html.includes("Every complete working link"));
+    assert.ok(html.includes("Anyone holding one of these links can read"));
+    assert.ok(
+      html.indexOf("<h2>Identity</h2>") < html.indexOf('<p class="notice">'),
+    );
+    assert.ok(
+      html.indexOf('<p class="notice">') <
+        html.indexOf("<h2>Medical information</h2>"),
+    );
+    assert.match(
+      html,
+      /Emergency contacts <span class="muted">\(recommended\)<\/span>/,
+    );
+    assert.doesNotMatch(html, /key-backup-confirmed|after #/);
   }
 });
 test("medical switches default off and disabled drafts are excluded from signup", async () => {

@@ -79,6 +79,7 @@ async function workspace() {
   const directory = await mkdtemp(join(tmpdir(), "crashtap-site-"));
   for (const path of [
     "package.json",
+    "LICENSE",
     "wrangler.jsonc",
     "icon.svg",
     "icon-text-path.svg",
@@ -1032,10 +1033,8 @@ test(
       );
       await signup.locator("#name").fill("Browser-only fictional signup");
       await signup.locator("#birthYear").fill("1991");
-      const backup = signup.waitForEvent("download");
-      await signup.locator("#download-key").click();
-      await backup;
-      await signup.locator("#key-backup-confirmed").check();
+      assert.equal(await signup.locator("#download-key").isDisabled(), true);
+      assert.equal(await signup.locator("#key-backup-confirmed").count(), 0);
       await signup.locator("#consent").check();
       await signup.locator("#save-profile").click();
       await signup.waitForURL(/\/m\/[A-Za-z0-9_-]{12}\?k=/);
@@ -1045,9 +1044,22 @@ test(
           .textContent.includes("Profile loaded"),
       );
       const fullEditLink = await signup.locator("#edit-link").inputValue();
+      const statusBeforeBackup = await signup
+        .locator("#form-status")
+        .innerText();
+      const backup = signup.waitForEvent("download");
+      await signup.locator("#download-key").click();
+      const downloadedBackup = await backup;
+      const backupText = await readFile(await downloadedBackup.path(), "utf8");
+      assert.ok(backupText.includes(fullEditLink));
+      assert.equal(
+        await signup.locator("#form-status").innerText(),
+        statusBeforeBackup,
+      );
       const editUrl = new URL(fullEditLink);
       const credentials = editUrl.searchParams;
       const signupKey = editUrl.hash.slice(1);
+      assert.ok(backupText.includes(`CrashTap decryption key: ${signupKey}`));
       const newToken = editUrl.pathname.split("/").at(-1);
       const newRead = await signup.locator("#public-link").getAttribute("href");
       assert.equal(newRead, `/r/${newToken}#${signupKey}`);
@@ -1145,7 +1157,6 @@ test(
       const migrationBackup = migrating.waitForEvent("download");
       await migrating.locator("#download-key").click();
       await migrationBackup;
-      await migrating.locator("#key-backup-confirmed").check();
       await migrating.locator("#save-profile").click();
       await migrating.waitForFunction(() =>
         document

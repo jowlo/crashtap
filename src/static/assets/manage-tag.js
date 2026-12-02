@@ -20,7 +20,6 @@ let secret;
 let encryptionKey;
 let credentialError;
 let encrypted = false;
-let needsKeyBackup = creating;
 try {
   if (creating) encryptionKey = CrashTapCrypto.generateKey();
   else
@@ -42,9 +41,8 @@ function message(text) {
 function controls() {
   fields.disabled = busy || !loaded || deleted;
   addContactButton.disabled = fields.disabled || contacts.length >= 5;
-  input("download-key").disabled = busy || !encryptionKey;
-  input("key-backup-confirmed").disabled = busy;
-  input("key-backup-confirmed").required = needsKeyBackup;
+  input("download-key").disabled =
+    busy || creating || !loaded || deleted || !encryptionKey;
   for (const contact of contacts)
     contact.removeButton.disabled = fields.disabled;
   for (const name of optionalFields) {
@@ -279,12 +277,6 @@ form.addEventListener("submit", async (event) => {
     message(`Error: ${credentialError}`);
     return;
   }
-  if (needsKeyBackup && !input("key-backup-confirmed").checked) {
-    message(
-      "Save the decryption-key backup and confirm it before publishing encrypted information.",
-    );
-    return;
-  }
   busy = true;
   controls();
   message(creating ? "Creating your tag..." : "Saving changes...");
@@ -317,8 +309,7 @@ form.addEventListener("submit", async (event) => {
     }
     const migrated = !encrypted;
     encrypted = true;
-    needsKeyBackup = false;
-    input("encryption-panel").hidden = true;
+    input("migration-warning").hidden = true;
     updateLinks();
     window.history?.replaceState(
       null,
@@ -349,10 +340,12 @@ function updateLinks() {
 async function initialize() {
   status.hidden = false;
   input("download-key").addEventListener("click", () => {
+    if (busy || creating || !loaded || deleted || !encryptionKey) return;
+    const managementUrl = `${window.location.origin}${CrashTapCrypto.manageLink(path.split("/").at(-1), secret, encryptionKey)}`;
     const url = URL.createObjectURL(
       new Blob(
         [
-          `CrashTap decryption key: ${encryptionKey}\nKeep private. This key cannot be recovered by the server.\n`,
+          `CrashTap decryption key: ${encryptionKey}\nPrivate management URL: ${managementUrl}\nKeep this file private. Anyone with this management URL can read, edit or delete your profile.\nThis key cannot be recovered by the server.\n`,
         ],
         { type: "text/plain" },
       ),
@@ -364,9 +357,6 @@ async function initialize() {
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    message(
-      "Key-backup download requested. Check your downloads and save it securely before confirming.",
-    );
   });
   if (creating) {
     form.hidden = false;
@@ -454,10 +444,8 @@ async function initialize() {
       fillProfile(
         await CrashTapCrypto.decryptProfile(result.profile, encryptionKey),
       );
-      input("encryption-panel").hidden = true;
     } else {
       encryptionKey ??= CrashTapCrypto.generateKey();
-      needsKeyBackup = true;
       input("migration-warning").hidden = false;
       fillProfile(result.profile);
     }

@@ -395,6 +395,16 @@ footer {
 .emergency-notice {
   font-weight: 700;
 }
+.key-card {
+  margin-top: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--surface);
+}
+.key-card p {
+  margin-bottom: 1rem;
+}
 .facts {
   margin: 0;
 }

@@ -254,7 +254,9 @@ links are `/m/TOKEN?k=EDIT_SECRET#KEY`. The encryption secret stays in the fragm
 the manage credential in the query reaches the server and may appear in proxy
 logs. Keep invocation logging disabled and never share a manage link.
 Preserve the entire fragment in NFC
-and QR records. The editor requires a key backup before creation or migration.
+and QR records. Download a key backup from the management page after creation;
+the file includes the key and full private management URL. Save a backup before
+migrating a legacy profile. There is no mandatory backup acknowledgment.
 Migrating a legacy profile preserves its token but requires rewriting every tag
 and QR with the keyed link. Previously cached pages and backups can retain
 plaintext. Lost keys cannot be recovered; administrator credential replacement

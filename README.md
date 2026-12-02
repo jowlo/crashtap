@@ -139,7 +139,8 @@ an administrator can replace the editing credential but must combine it with
 your existing backed-up key. No keys are stored in cookies or local storage.
 
 Legacy plaintext profiles remain readable until explicitly migrated from their
-editing page. Migration requires a key backup and acknowledgment before saving.
+editing page. Save a key backup and the complete private management link;
+the editor does not require a backup acknowledgment before saving.
 The public token stays unchanged, but **all NFC tags and QR codes must be rewritten**
 to include the new fragment. Old stored copies, browser caches and D1 backups may
 still contain plaintext; migration cannot retroactively erase them.
