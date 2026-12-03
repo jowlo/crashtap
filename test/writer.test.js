@@ -17,7 +17,7 @@ const source = await readFile(
 const token = "AbCdEfGhIjKlMnOpQrStUw";
 const riderUrl = `https://ice.example.com/r/${token}`;
 
-test("writer uses the escaped tag owner's name and puts writing before emergency links and closed guidance", async () => {
+test("writer separates NFC setup, emergency QR downloads and final testing with escaped owner details", async () => {
   const name = '<img src=x onerror="alert(1)"> & Test Rider';
   const profile = {
     name,
@@ -61,9 +61,10 @@ test("writer uses the escaped tag owner's name and puts writing before emergency
   assert.ok(html.includes('<div id="write-controls" hidden>'));
   const guidance = html.indexOf('<div id="unsupported-browser"');
   const warning = html.indexOf("Writing replaces existing tag contents.");
-  assert.ok(
-    html.indexOf('id="write-controls"') < warning && warning < guidance,
-  );
+  assert.ok(html.indexOf('id="write-tag"') < warning && warning < guidance);
+  assert.ok(html.includes('aria-describedby="overwrite-warning"'));
+  assert.ok(html.includes('class="notice writer-overwrite"'));
+  assert.ok(!html.includes("confirm-write"));
   assert.ok(html.indexOf("Chrome on an NFC-enabled Android phone") > guidance);
   assert.equal(
     (html.match(/Chrome on an NFC-enabled Android phone/g) ?? []).length,
@@ -71,21 +72,37 @@ test("writer uses the escaped tag owner's name and puts writing before emergency
   );
   const writing = html.indexOf('id="write-tag"');
   const emergency = html.indexOf('id="rider-link"');
-  const handoff = html.indexOf('<details id="phone-handoff"');
+  const handoff = html.indexOf('<div id="phone-handoff"');
+  assert.ok(handoff < guidance);
+  assert.ok(html.includes('Open <a id="writer-phone-link">this page</a> in'));
+  assert.ok(!html.includes(">Open this writer page</a>"));
+  assert.ok(
+    guidance < html.indexOf('id="writer-qr"') &&
+      html.indexOf('id="writer-qr"') < html.indexOf("</div>", guidance),
+  );
+  const qr = html.indexOf('<section id="emergency-qr-section"');
   const after = html.indexOf("<summary>After writing your tag</summary>");
   assert.ok(
     writing >= 0 &&
-      writing < emergency &&
-      emergency < handoff &&
-      handoff < after,
+      writing < handoff &&
+      handoff < qr &&
+      qr < emergency &&
+      emergency < after,
   );
-  assert.ok(
-    html.includes(
-      "<summary>On your Computer? Continue on your phone!</summary>",
-    ),
-  );
+  assert.ok(!html.includes("On your Computer?"));
   const disclosures = [...html.matchAll(/<details\b([^>]*)>/g)];
   assert.equal(disclosures.length, 2);
+  assert.ok(html.includes('class="writer-page"'));
+  assert.ok(html.includes("/assets/style.css?v=writer-controls-v11"));
+  assert.ok(html.includes("/assets/write-tag.js?v=writer-controls-v11"));
+  assert.ok(html.includes('aria-label="Copy complete emergency link"'));
+  assert.ok(html.includes('id="nfc-title">Write an NFC tag</h2>'));
+  assert.ok(
+    html.includes('id="emergency-qr-title">Print an emergency QR code</h2>'),
+  );
+  assert.ok(
+    html.includes('id="check-title">Check your finished tag or QR code</h2>'),
+  );
   for (const [, attributes] of disclosures)
     assert.doesNotMatch(attributes, /\bopen\b/);
 });
@@ -99,17 +116,18 @@ function writer({
   canvasAvailable = true,
   hash = "#unused-fragment",
   encrypted = false,
+  clipboardWrite = async () => {},
 } = {}) {
   const elements = new Map();
   for (const id of [
     "write-tag",
     "cancel-write",
-    "confirm-write",
     "write-controls",
     "unsupported-browser",
     "write-status",
     "rider-link",
     "tag-url",
+    "copy-link-status",
     "phone-handoff",
     "writer-qr",
     "writer-phone-link",
@@ -121,7 +139,7 @@ function writer({
     "download-emergency-qr-svg",
   ]) {
     elements.set(id, {
-      disabled: ["write-tag", "confirm-write"].includes(id),
+      disabled: id === "write-tag",
       hidden: [
         "cancel-write",
         "rider-link",
@@ -137,6 +155,10 @@ function writer({
       textContent: "",
       innerHTML: "",
       listeners: {},
+      append(child) {
+        this.textContent += `\n${child.textContent}`;
+        this.successDetails = child;
+      },
       addEventListener(event, handler) {
         this.listeners[event] = handler;
       },
@@ -153,7 +175,8 @@ function writer({
       document: {
         getElementById: (id) => elements.get(id),
         querySelector: () => ({ textContent: "" }),
-        createElement() {
+        createElement(tag) {
+          if (tag === "p") return { tagName: "P", textContent: "" };
           canvas = {
             width: 0,
             height: 0,
@@ -197,6 +220,7 @@ function writer({
       },
       AbortController,
       AbortSignal,
+      navigator: { clipboard: { writeText: clipboardWrite } },
       fetch: async () =>
         new Response(
           JSON.stringify({
@@ -232,14 +256,35 @@ function writer({
     errors,
     pngPixels: () => pixels,
     pngCanvas: () => canvas,
-    confirm() {
-      elements.get("confirm-write").checked = true;
-      elements.get("confirm-write").listeners.change();
-    },
     click: (id) => elements.get(id).listeners.click(),
     timeout: () => onTimeout(),
   };
 }
+
+test("clicking the emergency URL copies its complete key-bearing link and reports clipboard failures", async () => {
+  const hash = `#${profileCrypto.generateKey()}`;
+  let copied;
+  const page = writer({
+    hash,
+    clipboardWrite: async (value) => {
+      copied = value;
+    },
+  });
+  await page.click("tag-url");
+  assert.equal(copied, `${riderUrl}${hash}`);
+  assert.match(page.get("copy-link-status").textContent, /copied/);
+
+  const failed = writer({
+    clipboardWrite: async () => {
+      throw new Error("Permission denied");
+    },
+  });
+  await failed.click("tag-url");
+  assert.match(
+    failed.get("copy-link-status").textContent,
+    /Clipboard access failed.*manually/,
+  );
+});
 
 test("encrypted NFC and both QR links retain only the decryption key; missing keys cannot produce unusable tags", async () => {
   const key = profileCrypto.generateKey();
@@ -260,7 +305,6 @@ test("encrypted NFC and both QR links retain only the decryption key; missing ke
     decodeSvg(browser.get("writer-qr").innerHTML),
     `${riderUrl.replace("/r/", "/w/")}#${key}`,
   );
-  browser.confirm();
   await browser.click("write-tag");
   assert.deepEqual(JSON.parse(JSON.stringify(record)), {
     records: [{ recordType: "url", data: `${riderUrl}#${key}` }],
@@ -375,7 +419,6 @@ test("missing QR generation shows an explicit link fallback without preventing N
   );
   assert.equal(page.get("download-emergency-qr-png").hidden, true);
   assert.equal(page.get("download-emergency-qr-svg").hidden, true);
-  page.confirm();
   await page.click("write-tag");
   assert.equal(written.records[0].data, riderUrl);
   assert.match(page.get("write-status").textContent, /Tag written/);
@@ -412,10 +455,12 @@ test("writer is unavailable on invalid URLs and insecure contexts without mislea
     { Reader, secure: false },
   ]) {
     const page = writer(options);
-    assert.equal(page.get("confirm-write").disabled, true);
     assert.equal(page.get("write-tag").disabled, true);
     assert.equal(page.get("write-controls").hidden, true);
-    assert.equal(page.get("unsupported-browser").hidden, true);
+    assert.equal(
+      page.get("unsupported-browser").hidden,
+      options.secure !== false,
+    );
     assert.equal(page.get("write-status").hidden, false);
     assert.notEqual(page.get("write-status").textContent, "");
     await page.click("write-tag");
@@ -429,7 +474,6 @@ test("unsupported browsers see guidance instead of writing controls, while links
     assert.equal(page.get("write-controls").hidden, true);
     assert.equal(page.get("unsupported-browser").hidden, false);
     assert.equal(page.get("write-status").hidden, true);
-    assert.equal(page.get("confirm-write").disabled, true);
     assert.equal(page.get("write-tag").disabled, true);
     assert.equal(page.get("rider-link").hidden, false);
     assert.equal(page.get("rider-link").href, riderUrl);
@@ -438,13 +482,12 @@ test("unsupported browsers see guidance instead of writing controls, while links
       decodeSvg(page.get("writer-qr").innerHTML),
       `https://ice.example.com/w/${token}`,
     );
-    page.confirm();
     await page.click("write-tag");
     assert.equal(page.get("write-tag").disabled, true);
   }
 });
 
-test("writes exactly one rider URL, only after confirmation, and resets after success", async () => {
+test("writes only on a user click, prevents concurrent writes and allows writing another tag after success", async () => {
   let message;
   let options;
   let finish;
@@ -462,15 +505,20 @@ test("writes exactly one rider URL, only after confirmation, and resets after su
   const page = writer({ Reader });
   assert.equal(page.get("write-controls").hidden, false);
   assert.equal(page.get("unsupported-browser").hidden, true);
-  assert.equal(page.get("write-status").hidden, false);
+  assert.equal(page.get("write-status").hidden, true);
+  assert.equal(page.get("write-status").textContent, "");
   assert.equal(page.get("tag-url").textContent, riderUrl);
   assert.equal(page.get("rider-link").href, riderUrl);
-  await page.click("write-tag");
   assert.equal(writes, 0);
-  page.confirm();
+  assert.equal(page.get("write-tag").disabled, false);
+  assert.equal(page.get("phone-handoff").hidden, true);
   const writing = page.click("write-tag");
+  assert.equal(page.get("write-status").hidden, true);
+  assert.equal(page.get("write-status").textContent, "");
+  assert.equal(page.get("write-status").dataset.state, "writing");
   assert.equal(page.get("cancel-write").hidden, false);
-  assert.equal(page.get("confirm-write").disabled, true);
+  assert.equal(page.get("write-tag").hidden, true);
+  assert.equal(page.get("write-tag").disabled, true);
   await page.click("write-tag");
   assert.equal(writes, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(message)), {
@@ -480,9 +528,15 @@ test("writes exactly one rider URL, only after confirmation, and resets after su
   assert.equal(options.signal.aborted, false);
   finish();
   await writing;
-  assert.match(page.get("write-status").textContent, /Tag written.*verify/);
-  assert.equal(page.get("confirm-write").checked, false);
-  assert.equal(page.get("write-tag").disabled, true);
+  assert.match(
+    page.get("write-status").textContent,
+    /Tag written[\s\S]*verify/,
+  );
+  assert.equal(page.get("write-status").successDetails.tagName, "P");
+  assert.equal(page.get("write-status").dataset.state, "success");
+  assert.equal(page.get("write-status").hidden, false);
+  assert.equal(page.get("write-tag").hidden, false);
+  assert.equal(page.get("write-tag").disabled, false);
   assert.equal(page.get("cancel-write").hidden, true);
 });
 
@@ -501,12 +555,11 @@ test("permission, hardware and write failures are explicit and retryable", async
       }
     }
     const page = writer({ Reader });
-    page.confirm();
     await page.click("write-tag");
     assert.match(page.get("write-status").textContent, expected);
-    assert.equal(page.get("confirm-write").disabled, false);
-    assert.equal(page.get("write-tag").disabled, true);
-    page.confirm();
+    assert.equal(page.get("write-status").dataset.state, "error");
+    assert.equal(page.get("write-status").hidden, false);
+    assert.equal(page.get("write-tag").hidden, false);
     assert.equal(page.get("write-tag").disabled, false);
   }
 });
@@ -523,7 +576,6 @@ test("cancel and timeout abort the NFC operation without reporting success", asy
       }
     }
     const page = writer({ Reader });
-    page.confirm();
     const writing = page.click("write-tag");
     if (reason === "cancel") page.click("cancel-write");
     else page.timeout();
@@ -534,6 +586,8 @@ test("cancel and timeout abort the NFC operation without reporting success", asy
       reason === "cancel" ? /cancelled/ : /Timed out/,
     );
     assert.equal(page.get("cancel-write").hidden, true);
-    assert.equal(page.get("confirm-write").disabled, false);
+    assert.equal(page.get("write-status").hidden, false);
+    assert.equal(page.get("write-tag").hidden, false);
+    assert.equal(page.get("write-tag").disabled, false);
   }
 });

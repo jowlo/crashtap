@@ -95,9 +95,9 @@ and automatic system dark mode.
 Supported writable, NDEF-compatible tags: **NTAG213, NTAG215 and NTAG216**.
 
 The built-in writer requires **Chrome on an NFC-enabled Android phone**, NFC
-switched on and an HTTPS connection. Starting on a computer? Expand
-**On your Computer? Continue on your phone!** on the writer page, then scan its
-QR code to continue on your phone.
+switched on and an HTTPS connection. Browsers without NFC writing show a
+**Continue on an Android phone** card on the writer page. Scan its QR code
+to continue on your phone.
 
 The writer also generates a separate **emergency-page QR code**, downloadable
 as PNG or SVG. Print it instead of an NFC tag or alongside one: both open the

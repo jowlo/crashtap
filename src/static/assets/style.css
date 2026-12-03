@@ -478,6 +478,88 @@ a {
   font-weight: 700;
   cursor: pointer;
 }
+.writer-page .writer-intro {
+  border-bottom: 0;
+  padding-bottom: 0.5rem;
+}
+.writer-intro .page-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+.writer-card {
+  margin: 1.5rem 0;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: var(--surface);
+}
+.writer-card > p,
+.writer-qr-downloads > p {
+  margin-bottom: 1rem;
+}
+.writer-card .eyebrow {
+  color: var(--brand);
+  margin-bottom: 0.75rem;
+}
+.writer-card .notice {
+  margin-top: 1rem;
+}
+#write-tag,
+#cancel-write {
+  width: 100%;
+}
+.writer-overwrite {
+  border-left: 4px solid var(--brand);
+}
+.writer-steps {
+  padding-left: 1.5rem;
+}
+.writer-steps li + li {
+  margin-top: 0.75rem;
+}
+.writer-qr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: center;
+}
+.writer-check {
+  border-left: 4px solid var(--brand);
+}
+#write-status[data-state="success"] {
+  padding: 1.25rem;
+  border: 2px solid currentColor;
+  border-radius: 0.6rem;
+  background: var(--background);
+  font-size: 1.1rem;
+  font-weight: 700;
+  text-align: center;
+}
+#write-status[data-state="success"]::before {
+  content: "";
+  display: block;
+  width: 3rem;
+  height: 3rem;
+  margin: 0 auto 1rem;
+  background-color: var(--brand);
+  -webkit-mask: url("/assets/icon.svg") center / contain no-repeat;
+  mask: url("/assets/icon.svg") center / contain no-repeat;
+}
+#write-status[data-state="success"] p {
+  margin-top: 0.75rem;
+  font-size: 1rem;
+  font-weight: 400;
+}
+@media (max-width: 36rem) {
+  .writer-card {
+    padding: 1.25rem;
+  }
+  .writer-qr-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+}
 .writer-qr {
   max-width: 15rem;
   margin: 0.75rem 0;
@@ -490,6 +572,10 @@ a {
   display: block;
   width: 100%;
   height: auto;
+}
+#writer-qr {
+  max-width: 10rem;
+  margin: 1rem auto;
 }
 .page-links,
 .actions {
@@ -704,6 +790,12 @@ select:focus-visible {
   font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
   font-size: 0.85rem;
   overflow-wrap: anywhere;
+}
+button.tag-url {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  user-select: text;
 }
 #access-panel {
   padding: 1.25rem;

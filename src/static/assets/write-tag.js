@@ -1,6 +1,5 @@
 const writeButton = document.getElementById("write-tag");
 const cancelButton = document.getElementById("cancel-write");
-const confirmation = document.getElementById("confirm-write");
 const writeControls = document.getElementById("write-controls");
 const unsupportedBrowser = document.getElementById("unsupported-browser");
 const status = document.getElementById("write-status");
@@ -68,10 +67,10 @@ async function initializeWriter() {
   }
   riderUrl = `${window.location.origin}/r/${token}${key ? `#${key}` : ""}`;
   tagUrl.textContent = riderUrl;
+  tagUrl.disabled = false;
   riderLink.href = riderUrl;
   riderLink.hidden = false;
   const writerUrl = `${window.location.origin}/w/${token}${key ? `#${key}` : ""}`;
-  document.getElementById("phone-handoff").hidden = false;
   document.getElementById("writer-phone-link").href = writerUrl;
   const qrStatus = document.getElementById("writer-qr-status");
   const localOnly = /^(?:localhost|.*\.localhost|127\.[\d.]+|\[::1\])$/.test(
@@ -86,7 +85,7 @@ async function initializeWriter() {
   } catch (error) {
     document.getElementById("writer-qr").hidden = true;
     qrStatus.textContent =
-      "The QR code could not be generated. Open or copy the writer link below on your phone instead.";
+      'The QR code could not be generated. Open or copy the "this page" link above on your phone instead.';
     console.error(
       "NFC writer QR generation failed.",
       error instanceof Error ? error.name : "UnknownError",
@@ -145,13 +144,15 @@ async function initializeWriter() {
   } catch (error) {
     emergencyQr.hidden = true;
     emergencyQrStatus.textContent =
-      "The emergency QR code could not be generated. Use the emergency page link above instead.";
+      "The emergency QR code could not be generated. Use Preview emergency page below instead.";
     console.error(
       "Emergency-page QR generation failed.",
       error instanceof Error ? error.name : "UnknownError",
     );
   }
   if (!window.isSecureContext) {
+    unsupportedBrowser.hidden = false;
+    document.getElementById("phone-handoff").hidden = false;
     status.textContent =
       "NFC writing requires HTTPS. Open the deployed rider page and follow its footer link.";
   } else if (
@@ -159,18 +160,27 @@ async function initializeWriter() {
     typeof window.NDEFReader.prototype?.write !== "function"
   ) {
     unsupportedBrowser.hidden = false;
+    document.getElementById("phone-handoff").hidden = false;
     status.textContent = "";
     status.hidden = true;
   } else {
     writeControls.hidden = false;
-    confirmation.disabled = false;
-    status.textContent =
-      "Confirm replacement, then tap Write tag and allow NFC access. Hold the tag against the phone until writing finishes.";
+    writeButton.disabled = false;
+    status.textContent = "";
+    status.hidden = true;
   }
 }
 
-confirmation.addEventListener("change", () => {
-  writeButton.disabled = confirmation.disabled || !confirmation.checked;
+tagUrl.addEventListener("click", async () => {
+  if (!riderUrl) return;
+  const copyStatus = document.getElementById("copy-link-status");
+  try {
+    await navigator.clipboard.writeText(riderUrl);
+    copyStatus.textContent = "Emergency link copied.";
+  } catch {
+    copyStatus.textContent =
+      "Clipboard access failed. Select and copy the complete emergency link manually.";
+  }
 });
 
 cancelButton.addEventListener("click", () => {
@@ -178,14 +188,15 @@ cancelButton.addEventListener("click", () => {
 });
 
 writeButton.addEventListener("click", async () => {
-  if (operation || writeButton.disabled || !confirmation.checked) return;
+  if (operation || writeButton.disabled) return;
   const controller = new AbortController();
   operation = controller;
   writeButton.disabled = true;
-  confirmation.disabled = true;
+  writeButton.hidden = true;
   cancelButton.hidden = false;
-  status.textContent =
-    "Allow NFC access if prompted, then hold the tag against the back of your phone. Waiting for up to 60 seconds...";
+  status.hidden = true;
+  status.dataset.state = "writing";
+  status.textContent = "";
   const timeout = setTimeout(() => controller.abort("timeout"), 60000);
   try {
     const ndef = new window.NDEFReader();
@@ -193,9 +204,17 @@ writeButton.addEventListener("click", async () => {
       { records: [{ recordType: "url", data: riderUrl }] },
       { signal: controller.signal, overwrite: true },
     );
-    status.textContent =
-      "Tag written. Close this writer and tap the tag normally to verify it opens the correct rider page.";
+    status.hidden = false;
+    status.dataset.state = "success";
+    status.textContent = "Tag written successfully!";
+    const successDetails = document.createElement("p");
+    successDetails.textContent =
+      "Your emergency link is now on the tag. Close this writer and tap the tag normally to verify it opens the correct emergency page.";
+    status.append(successDetails);
+    status.scrollIntoView?.({ behavior: "smooth", block: "center" });
   } catch (error) {
+    status.hidden = false;
+    status.dataset.state = "error";
     if (controller.signal.aborted) {
       status.textContent =
         controller.signal.reason === "timeout"
@@ -222,9 +241,8 @@ writeButton.addEventListener("click", async () => {
     clearTimeout(timeout);
     operation = undefined;
     cancelButton.hidden = true;
-    confirmation.disabled = false;
-    confirmation.checked = false;
-    writeButton.disabled = true;
+    writeButton.hidden = false;
+    writeButton.disabled = false;
   }
 });
 
