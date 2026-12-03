@@ -222,6 +222,10 @@ Browser integration tests use Playwright Chromium; install it with
 Tests use fictional records and isolated temporary databases; they do not
 deploy to Cloudflare. Physical NFC writing still needs a phone and tag.
 
+GitHub Actions runs the complete test suite, including Chromium integration
+tests, for pull requests and pushes to `main`. It can also be started manually.
+The workflow does not deploy or require Cloudflare credentials.
+
 Wrangler watches Worker code during development. Rebuild with `npm run build`
 after changing static assets. Profile edits are database updates and need
 neither a build nor a restart.
