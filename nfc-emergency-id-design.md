@@ -479,7 +479,7 @@ Selection criteria that actually matter (not length — there is no byte pressur
 The technology only works if someone thinks to look.
 
 - **Star of Life** symbol (blue six-pointed star, Rod of Asclepius; public domain, US NHTSA work) + NFC wave icon + "tap phone here"
-- Provided artwork: `icon.svg` and `icon-text-path.svg`, also downloadable from
+- Provided artwork: `graphics/icon.svg` and `graphics/icon-text-path.svg`, also downloadable from
   the tag writer. One colour, transparent 30 x 30 mm and 40 x 10 mm canvases,
   filled paths and real compound cutouts, with no font dependencies or strokes. Suitable for vinyl cutting;
   preserve compound paths and use transfer tape. Test-cut before reducing its

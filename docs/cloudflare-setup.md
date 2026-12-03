@@ -366,8 +366,8 @@ tag URL in a public uptime monitor, URL scanner or QR-generation website.
 5. Add an NFC symbol and "Emergency medical information — tap phone here", an
    offline-generated QR of the same URL, and printed emergency contact numbers.
 
-Use the provided **[icon](../icon.svg)** or
-**[icon with outlined text](../icon-text-path.svg)** for the NFC symbol and
+Use the provided **[icon](../graphics/icon.svg)** or
+**[icon with outlined text](../graphics/icon-text-path.svg)** for the NFC symbol and
 Star of Life. The tag writer links to `/assets/icon.svg` and
 `/assets/icon-text-path.svg`. They use transparent **30 x 30 mm** and
 **40 x 10 mm** canvases respectively, with filled paths, compound-path cutouts,

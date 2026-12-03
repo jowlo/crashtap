@@ -81,8 +81,7 @@ async function workspace() {
     "package.json",
     "LICENSE",
     "wrangler.jsonc",
-    "icon.svg",
-    "icon-text-path.svg",
+    "graphics",
     "src",
     "lib",
     "scripts",
@@ -1000,7 +999,7 @@ test(
       assert.match(favicon.headers.get("content-type"), /^image\/svg\+xml/);
       assert.equal(
         await favicon.text(),
-        (await readFile(join(root, "icon.svg"), "utf8")).replace(
+        (await readFile(join(root, "graphics", "icon.svg"), "utf8")).replace(
           "<svg ",
           '<svg fill="#d45757" ',
         ),
@@ -1010,7 +1009,7 @@ test(
         assert.equal(image.status, 200);
         assert.match(image.headers.get("content-type"), /^image\/svg\+xml/);
         const svg = await image.text();
-        assert.equal(svg, await readFile(join(root, file), "utf8"));
+        assert.equal(svg, await readFile(join(root, "graphics", file), "utf8"));
         assert.ok(svg.includes("<path"));
         assert.ok(
           !/<(?:text|image|rect|mask|script)\b|\bstroke\s*=|\bfilter\s*=|inkscape:|sodipodi:/.test(

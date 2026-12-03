@@ -1,3 +1,5 @@
+<img src="graphics/icon.svg" alt="CrashTap emergency NFC icon" width="96" height="96">
+
 # CrashTap
 
 **Essential information. One tap away.**
@@ -109,8 +111,15 @@ reading.
 
 Write real tags using the final HTTPS domain, not a temporary tunnel address.
 Tags remain rewritable; test them after mounting and check them periodically.
-The vinyl-cut SVG artwork is included as an [icon](icon.svg) and an
-[icon with outlined text](icon-text-path.svg).
+The vinyl-cut SVG artwork is included as an [icon](graphics/icon.svg) and an
+[icon with outlined text](graphics/icon-text-path.svg).
+The [editable text version](graphics/icon-text.svg) is also included.
+
+Download the printable sticker sheet as a
+[PDF](graphics/sticker-print-example.pdf) or
+[editable SVG](graphics/sticker-print-example.svg).
+
+<img src="graphics/sticker-print-example.png" alt="Printable CrashTap sticker sheet with black and red emergency-information icons" width="400">
 
 ## Privacy and limitations
 

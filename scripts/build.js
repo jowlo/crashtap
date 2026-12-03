@@ -16,7 +16,7 @@ try {
   }
   for (const file of ["icon.svg", "icon-text-path.svg"]) {
     await cp(
-      new URL(`../${file}`, import.meta.url),
+      new URL(`../graphics/${file}`, import.meta.url),
       new URL(`assets/${file}`, output),
     );
   }
@@ -24,7 +24,10 @@ try {
     new URL("../LICENSE", import.meta.url),
     new URL("assets/crashtap-LICENSE.txt", output),
   );
-  const icon = await readFile(new URL("../icon.svg", import.meta.url), "utf8");
+  const icon = await readFile(
+    new URL("../graphics/icon.svg", import.meta.url),
+    "utf8",
+  );
   await writeFile(
     new URL("assets/favicon.svg", output),
     icon.replace("<svg ", '<svg fill="#d45757" '),
