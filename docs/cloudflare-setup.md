@@ -193,18 +193,33 @@ export CRASHTAP_BASE_URL=https://crashtap.cc
 npm run users -- add --remote
 # Equivalent, with a different expiry:
 npm run admin -- invite --days 14 --remote
-# Reusable signup link with no expiry until revoked:
+# Up to 10 profiles, expiring after 14 days:
+npm run users -- add --max-profiles 10 --days 14 --remote
+# Up to 10 profiles, with no expiry:
+npm run users -- add --max-profiles 10 --no-expiry --remote
+# One profile, with no expiry:
+npm run users -- add --no-expiry --remote
+# Unlimited signups with no expiry until revoked:
 npm run users -- add --durable --remote
 ```
 
-Send invitations privately. The default expiry is seven days; `--days` accepts
-1-365. Visiting a link does not consume it, so ordinary link previews/scanners
-do not use it up. For ordinary invitations, a valid, consented form submission
-atomically creates exactly one tag and consumes the invitation.
-`--durable` instead allows repeated signups without expiry; it cannot be combined
-with `--days`. Every successful submission creates a separate tag and private
-management link, including a resubmission through a durable link.
-Used/expired/revoked invitations return unavailable.
+Send invitations privately. Invitations default to one profile and seven days.
+`--max-profiles X` sets a positive safe-integer limit on successful profile
+creations. `--days` accepts 1-365; `--no-expiry` removes expiry without changing
+the profile limit. A capped link stops accepting signups when either its limit
+or expiry is reached.
+
+`--durable` retains unlimited signups with no expiry by default; add
+`--max-profiles X` to cap a durable link. Neither `--durable` nor `--no-expiry`
+can be combined with `--days`.
+
+Visiting a link does not consume a use, so ordinary link previews/scanners do
+not use it up. Each valid, consented submission atomically creates one tag and
+increments the link's usage. Concurrent signups cannot exceed its limit, and
+failed creations do not use a slot. Limits count total successful creations:
+deleting a profile does not restore a slot.
+Every successful submission creates a separate tag and private management link,
+including resubmissions. Exhausted/expired/revoked invitations return unavailable.
 If signup succeeds but the connection fails before the edit link arrives, do not
 assume the link was saved: the administrator can locate the new tag with `list`
 and issue a replacement edit credential.
@@ -217,16 +232,23 @@ npm run admin -- revoke-invite INVITE_ID --yes --remote
 ```
 
 Omit `--remote` for local development and tunnel links. Listing shows IDs, type,
-status and expiry, never signup tokens; original signup URLs cannot be recovered
-from their hashes. Save durable links securely. Revocation blocks new submissions
+status, expiry and profiles created/limit (`unlimited` when uncapped), never
+signup tokens; original signup URLs cannot be recovered
+from their hashes. Save invitation links securely. Revocation blocks new submissions
 immediately, including forms already open, but leaves all existing profiles and
 their management links unchanged. It works for ordinary invitations too.
-Anyone holding an active durable link can create profiles and consume quotas;
+Anyone holding an active invitation link can create profiles and consume its slots
+and service quotas;
 keep distribution controlled and revoke it if leaked.
 
-For existing installations, apply the new `0002_durable_invites.sql` migration
+For existing installations, apply the new `0004_invite_profile_limits.sql` migration
 using `npm run db:migrate` locally or `npm run db:migrate -- --remote` before
-deploying. It preserves profiles, credentials and existing invitation state.
+deploying. It preserves profiles, credentials and existing invitation state:
+single-use links stay single-use and existing durable links remain unlimited.
+Usage counting for existing unlimited links starts at migration; earlier
+creations cannot be reconstructed from their records. Deploy the updated Worker
+before issuing capped links. Migration and deployment are separate operations;
+changing the code does not perform either automatically.
 
 No accounts or Google/Apple login are required. The owner must save the full
 management link. The encryption secret is a URL fragment, not part of HTTP

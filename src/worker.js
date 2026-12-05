@@ -18,7 +18,7 @@ const CSP =
   "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const MAX_BODY_BYTES = 131072;
 const AVAILABLE_INVITE =
-  "revoked_at IS NULL AND consumed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)";
+  "revoked_at IS NULL AND consumed_at IS NULL AND (expires_at IS NULL OR expires_at > ?) AND (max_profiles IS NULL OR profiles_created < max_profiles)";
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -195,7 +195,7 @@ async function route(request, env) {
     const tagToken = randomToken(9);
     const editToken = randomToken(32);
     const editHash = await hashSecret(editToken);
-    // Atomically consume single-use invites; reusable invites stay available until revoked.
+    // Create the profile and count its invitation use in the same transaction.
     const result = await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO tags (token, edit_hash, profile_json, created_at, updated_at)
@@ -211,15 +211,17 @@ async function route(request, env) {
         now,
       ),
       env.DB.prepare(
-        `UPDATE invites SET consumed_at = ?, tag_token = ?
-        WHERE token_hash = ? AND reusable = 0 AND ${AVAILABLE_INVITE}
+        `UPDATE invites SET profiles_created = profiles_created + 1,
+        consumed_at = CASE WHEN profiles_created + 1 >= max_profiles THEN ? ELSE consumed_at END,
+        tag_token = CASE WHEN max_profiles = 1 THEN ? ELSE tag_token END
+        WHERE token_hash = ? AND ${AVAILABLE_INVITE}
         AND EXISTS (SELECT 1 FROM tags WHERE token = ?)`,
       ).bind(now, tagToken, tokenHash, now, tagToken),
     ]);
     if (result[0].meta.changes !== 1) {
       throw new HttpError(
         410,
-        "This invitation has expired, been revoked or already been used.",
+        "This invitation has expired, been revoked or reached its profile limit.",
       );
     }
     return response({ tagToken, editToken }, { status: 201, json: true });

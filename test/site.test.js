@@ -126,6 +126,90 @@ async function sql(directory, command) {
 }
 
 test(
+  "invitation limit migration preserves legacy availability and CLI rejects invalid caps",
+  { timeout: 90000 },
+  async () => {
+    const directory = await workspace();
+    try {
+      const migration = "0004_invite_profile_limits.sql";
+      await rm(join(directory, "migrations", migration));
+      await run(directory, "bin/admin.js", ["migrate"]);
+      const ids = ["a", "b", "c", "d", "e"].map((letter) => letter.repeat(64));
+      await sql(
+        directory,
+        `INSERT INTO invites (token_hash, expires_at, consumed_at, reusable, revoked_at) VALUES
+      ('${ids[0]}', 4102444800, NULL, 0, NULL),
+      ('${ids[1]}', 4102444800, 123, 0, NULL),
+      ('${ids[2]}', NULL, NULL, 1, NULL),
+      ('${ids[3]}', 1, NULL, 0, NULL),
+      ('${ids[4]}', NULL, NULL, 1, 456)`,
+      );
+      const before = await sql(
+        directory,
+        "SELECT * FROM invites ORDER BY token_hash",
+      );
+      await cp(
+        join(root, "migrations", migration),
+        join(directory, "migrations", migration),
+      );
+      await run(directory, "bin/admin.js", ["migrate"]);
+      const after = await sql(
+        directory,
+        "SELECT * FROM invites ORDER BY token_hash",
+      );
+      assert.deepEqual(
+        after,
+        before.map((invite) => ({
+          ...invite,
+          max_profiles: invite.reusable ? null : 1,
+          profiles_created: invite.consumed_at === null ? 0 : 1,
+        })),
+      );
+      const listed = await run(directory, "bin/admin.js", ["list-invites"]);
+      for (const [index, kind, status] of [
+        [0, "single-use", "active"],
+        [1, "single-use", "used"],
+        [2, "durable", "active"],
+        [3, "single-use", "expired"],
+        [4, "durable", "revoked"],
+      ])
+        assert.ok(
+          listed.stdout.includes(`${ids[index]}\t${kind}\t${status}\t`),
+        );
+      for (const value of ["0", "-1", "1.5", "invalid", "9007199254740992"]) {
+        await assert.rejects(
+          run(directory, "bin/admin.js", [
+            "add",
+            `--max-profiles=${value}`,
+            "--base-url",
+            "http://127.0.0.1:8787",
+          ]),
+          (error) =>
+            /--max-profiles must be a positive safe integer/.test(error.stderr),
+        );
+      }
+      await assert.rejects(
+        run(directory, "bin/admin.js", [
+          "invite",
+          "--no-expiry",
+          "--days",
+          "1",
+          "--base-url",
+          "http://127.0.0.1:8787",
+        ]),
+        (error) => /cannot be combined with --days/.test(error.stderr),
+      );
+      assert.deepEqual(
+        await sql(directory, "SELECT * FROM invites ORDER BY token_hash"),
+        after,
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "CLI lifecycle, escaped runtime pages, clean asset builds and fail-closed output",
   { timeout: 180000 },
   async () => {
@@ -143,6 +227,7 @@ test(
       const source = JSON.stringify([rider]);
       await writeFile(data, source, { mode: 0o600 });
       await rm(join(directory, "migrations", "0002_durable_invites.sql"));
+      await rm(join(directory, "migrations", "0004_invite_profile_limits.sql"));
       await run(directory, "bin/admin.js", ["migrate"]);
       const legacyInviteHash = await hashSecret(randomToken(32));
       const legacyExpiry = Math.floor(Date.now() / 1000) + 86400;
@@ -166,6 +251,10 @@ test(
         join(root, "migrations", "0002_durable_invites.sql"),
         join(directory, "migrations", "0002_durable_invites.sql"),
       );
+      await cp(
+        join(root, "migrations", "0004_invite_profile_limits.sql"),
+        join(directory, "migrations", "0004_invite_profile_limits.sql"),
+      );
       await run(directory, "bin/admin.js", ["migrate"]);
       assert.deepEqual(await sql(directory, "SELECT * FROM invites"), [
         {
@@ -175,6 +264,8 @@ test(
           tag_token: rider.token,
           reusable: 0,
           revoked_at: null,
+          max_profiles: 1,
+          profiles_created: 1,
         },
       ]);
       assert.ok(
@@ -857,7 +948,7 @@ test(
       const inviteList = await run(directory, "bin/admin.js", ["list-invites"]);
       assert.ok(
         inviteList.stdout.includes(
-          `${durableId}\tdurable\tactive\texpires never`,
+          `${durableId}\tdurable\tactive\texpires never\tprofiles 2/unlimited`,
         ),
       );
       assert.ok(!inviteList.stdout.includes(durableToken));
@@ -948,6 +1039,225 @@ test(
       assert.ok(
         revokedList.stdout.includes(`${durableId}\tdurable\trevoked\t`),
       );
+      for (const expiry of [["--days", "14"], ["--no-expiry"]]) {
+        const quotaIssued = await run(directory, "bin/admin.js", [
+          "add",
+          "--max-profiles",
+          "3",
+          ...expiry,
+          "--base-url",
+          base,
+        ]);
+        assert.match(quotaIssued.stdout, /Up to 3 profiles/);
+        const quotaToken = quotaIssued.stdout.match(
+          /\/c\/([A-Za-z0-9_-]{43})/,
+        )[1];
+        const quotaId = await hashSecret(quotaToken);
+        const quotaState = async () =>
+          (
+            await sql(
+              directory,
+              `SELECT expires_at, max_profiles, profiles_created, consumed_at FROM invites WHERE token_hash = '${quotaId}'`,
+            )
+          )[0];
+        const initial = await quotaState();
+        assert.equal(initial.max_profiles, 3);
+        assert.equal(initial.profiles_created, 0);
+        if (expiry[0] === "--no-expiry") {
+          assert.equal(initial.expires_at, null);
+          assert.match(quotaIssued.stdout, /no expiry/);
+        } else {
+          assert.ok(
+            Math.abs(
+              initial.expires_at - Math.floor(Date.now() / 1000) - 14 * 86400,
+            ) < 60,
+          );
+        }
+        for (const method of ["GET", "HEAD"])
+          assert.equal((await request(`/c/${quotaToken}`, method)).status, 200);
+        assert.equal(
+          (
+            await request(`/c/${quotaToken}`, "POST", {
+              profile: createdProfile,
+              consent: false,
+            })
+          ).status,
+          400,
+        );
+        assert.equal(
+          (
+            await request(
+              `/c/${quotaToken}`,
+              "POST",
+              {
+                profile: createdProfile,
+                consent: true,
+              },
+              undefined,
+              "https://other.example",
+            )
+          ).status,
+          403,
+        );
+        const beforeFailedSave = await sql(
+          directory,
+          "SELECT count(*) AS count FROM tags",
+        );
+        await sql(
+          directory,
+          `CREATE TRIGGER fail_invite_count BEFORE UPDATE OF profiles_created ON invites
+          WHEN NEW.token_hash = '${quotaId}'
+          BEGIN SELECT RAISE(ABORT, 'Fictional quota update failure'); END`,
+        );
+        assert.equal(
+          (
+            await request(`/c/${quotaToken}`, "POST", {
+              profile: createdProfile,
+              consent: true,
+            })
+          ).status,
+          503,
+        );
+        await sql(directory, "DROP TRIGGER fail_invite_count");
+        assert.deepEqual(await quotaState(), initial);
+        assert.deepEqual(
+          await sql(directory, "SELECT count(*) AS count FROM tags"),
+          beforeFailedSave,
+        );
+        const firstResponse = await request(`/c/${quotaToken}`, "POST", {
+          profile: createdProfile,
+          consent: true,
+        });
+        assert.equal(firstResponse.status, 201);
+        const firstTag = await firstResponse.json();
+        assert.equal((await quotaState()).profiles_created, 1);
+        const activeList = await run(directory, "bin/admin.js", [
+          "list-invites",
+        ]);
+        assert.match(
+          activeList.stdout
+            .split("\n")
+            .find((line) => line.startsWith(quotaId)),
+          /\tlimited\tactive\texpires [^\t]+\tprofiles 1\/3$/,
+        );
+        assert.ok(!activeList.stdout.includes(quotaToken));
+        assert.equal(
+          (
+            await request(
+              `/m/${firstTag.tagToken}/data`,
+              "DELETE",
+              undefined,
+              firstTag.editToken,
+            )
+          ).status,
+          200,
+        );
+        assert.equal((await quotaState()).profiles_created, 1);
+        const attempts = await Promise.all(
+          Array.from({ length: 4 }, () =>
+            request(`/c/${quotaToken}`, "POST", {
+              profile: createdProfile,
+              consent: true,
+            }),
+          ),
+        );
+        assert.deepEqual(
+          attempts.map((result) => result.status).sort(),
+          [201, 201, 410, 410],
+        );
+        const exhausted = await quotaState();
+        assert.equal(exhausted.profiles_created, 3);
+        assert.ok(exhausted.consumed_at > 0);
+        assert.equal(
+          (await sql(directory, "SELECT count(*) AS count FROM tags"))[0].count,
+          beforeFailedSave[0].count + 2,
+        );
+        for (const method of ["GET", "HEAD", "POST"]) {
+          const denied = await request(
+            `/c/${quotaToken}`,
+            method,
+            method === "POST"
+              ? { profile: createdProfile, consent: true }
+              : undefined,
+          );
+          assert.equal(denied.status, 410);
+          assert.equal(denied.headers.get("cache-control"), "no-store");
+          if (method !== "HEAD")
+            assert.match(await denied.text(), /profile limit/);
+        }
+        assert.deepEqual(await quotaState(), exhausted);
+        for (const accepted of attempts.filter(
+          (result) => result.status === 201,
+        )) {
+          const savedTag = await accepted.json();
+          const editable = await request(
+            `/m/${savedTag.tagToken}/data`,
+            "GET",
+            undefined,
+            savedTag.editToken,
+          );
+          assert.equal(editable.status, 200);
+          assert.deepEqual(await profileData(editable), createdProfile);
+        }
+        const exhaustedList = await run(directory, "bin/admin.js", [
+          "list-invites",
+        ]);
+        assert.match(
+          exhaustedList.stdout
+            .split("\n")
+            .find((line) => line.startsWith(quotaId)),
+          /\tlimited\texhausted\texpires [^\t]+\tprofiles 3\/3$/,
+        );
+      }
+      for (const mode of ["expired", "revoked"]) {
+        const stopIssued = await run(directory, "bin/admin.js", [
+          "invite",
+          "--max-profiles",
+          "2",
+          ...(mode === "expired" ? ["--days", "1"] : ["--durable"]),
+          "--base-url",
+          base,
+        ]);
+        const stopToken = stopIssued.stdout.match(
+          /\/c\/([A-Za-z0-9_-]{43})/,
+        )[1];
+        const stopId = await hashSecret(stopToken);
+        assert.equal((await request(`/c/${stopToken}`)).status, 200);
+        if (mode === "expired")
+          await sql(
+            directory,
+            `UPDATE invites SET expires_at = 1 WHERE token_hash = '${stopId}'`,
+          );
+        else
+          await run(directory, "bin/admin.js", [
+            "revoke-invite",
+            stopId,
+            "--yes",
+          ]);
+        for (const method of ["GET", "HEAD", "POST"]) {
+          assert.equal(
+            (
+              await request(
+                `/c/${stopToken}`,
+                method,
+                method === "POST"
+                  ? { profile: createdProfile, consent: true }
+                  : undefined,
+              )
+            ).status,
+            410,
+          );
+        }
+        assert.equal(
+          (
+            await sql(
+              directory,
+              `SELECT profiles_created FROM invites WHERE token_hash = '${stopId}'`,
+            )
+          )[0].profiles_created,
+          0,
+        );
+      }
       const unusedIssued = await run(directory, "bin/admin.js", [
         "invite",
         "--base-url",

@@ -74,8 +74,9 @@ Raw HTML is escaped and images are not loaded.
 
 - **No accounts.** Each tag has its own private editing link. Save the complete
   link somewhere secure: anyone holding it can edit or delete that profile.
-- **Invite-only creation.** Administrators issue single-use invitations or
-  reusable, revocable signup links.
+- **Invite-only creation.** Administrators issue single-use or reusable signup
+  links with optional expiry and a profile limit set at creation. Links can be
+  revoked; unlimited, non-expiring signup links remain available.
 - **Browser-encrypted profiles.** Reading encrypted profiles requires JavaScript,
   internet access and the complete keyed link, but no cookies or login.
   There are no advertising or analytics scripts.
