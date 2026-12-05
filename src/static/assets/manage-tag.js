@@ -33,9 +33,28 @@ try {
 let busy = false;
 let loaded = creating;
 let deleted = false;
+let dirty = false;
+
+function markDirty() {
+  if (loaded && !fields.disabled && !deleted) dirty = true;
+}
+
+form.addEventListener("input", markDirty);
+form.addEventListener("change", markDirty);
+window.addEventListener?.("beforeunload", (event) => {
+  if (!dirty || deleted) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 
 function message(text) {
   status.textContent = text;
+}
+
+function accessMessage(text) {
+  const accessStatus = input("access-status");
+  accessStatus.textContent = text;
+  accessStatus.scrollIntoView?.({ block: "nearest" });
 }
 
 function controls() {
@@ -110,6 +129,7 @@ function addContact(values = { name: "", relationship: "", phone: "" }) {
     const index = contacts.indexOf(contact);
     if (index === -1) return;
     contacts.splice(index, 1);
+    markDirty();
     group.remove();
     renumberContacts();
     controls();
@@ -137,6 +157,7 @@ function renumberContacts() {
 
 addContactButton.addEventListener("click", () => {
   if (busy || !loaded || deleted || contacts.length >= 5) return;
+  markDirty();
   const contact = addContact();
   message(
     `${contacts.length} of 5 contacts. Complete the new contact or remove it before saving.`,
@@ -337,6 +358,7 @@ form.addEventListener("submit", async (event) => {
           "The service returned an invalid edit link. Contact the administrator.",
         );
       }
+      dirty = false;
       window.location.replace(
         CrashTapCrypto.manageLink(
           result.tagToken,
@@ -347,6 +369,7 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     const migrated = !encrypted;
+    dirty = false;
     encrypted = true;
     input("migration-warning").hidden = true;
     updateLinks();
@@ -423,6 +446,7 @@ async function initialize() {
     try {
       await request("DELETE");
       deleted = true;
+      dirty = false;
       document.getElementById("access-panel").hidden = true;
       form.hidden = true;
       message(
@@ -447,12 +471,12 @@ async function initialize() {
   input("copy-link").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(input("edit-link").value);
-      message(
+      accessMessage(
         "Private edit link copied. Save it somewhere secure, such as a password manager.",
       );
     } catch {
       input("edit-link").select();
-      message(
+      accessMessage(
         "Clipboard access failed. Copy the selected complete edit link manually and save it securely.",
       );
     }
@@ -468,7 +492,7 @@ async function initialize() {
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    message(
+    accessMessage(
       "Edit-link download requested. Check your downloads and keep the file private.",
     );
   });

@@ -181,6 +181,7 @@ async function page({
   hash = `#${secret}`,
   search = "",
   replies = [{ profile }],
+  clipboardError,
 } = {}) {
   const html = managementPage(mode);
   const elements = new Map();
@@ -241,6 +242,7 @@ async function page({
   const calls = [];
   let navigated;
   let copied;
+  const windowListeners = {};
   const path = mode === "create" ? `/c/${"i".repeat(43)}` : `/m/${token}`;
   await runInNewContext(source, {
     CrashTapCrypto: { ...profileCrypto, generateKey: () => testKey },
@@ -250,6 +252,9 @@ async function page({
       body: element("body"),
     },
     window: {
+      addEventListener(name, callback) {
+        windowListeners[name] = callback;
+      },
       location: {
         pathname: path,
         origin: "https://ice.example",
@@ -263,6 +268,7 @@ async function page({
     navigator: {
       clipboard: {
         async writeText(value) {
+          if (clipboardError) throw clipboardError;
           copied = value;
         },
       },
@@ -311,10 +317,64 @@ async function page({
     navigated: () => navigated,
     copied: () => copied,
     downloads,
+    wouldWarnOnLeave() {
+      let prevented = false;
+      windowListeners.beforeunload?.({
+        preventDefault() {
+          prevented = true;
+        },
+      });
+      return prevented;
+    },
     submit: () =>
       elements.get("profile-form").listeners.submit({ preventDefault() {} }),
   };
 }
+
+test("unsaved edits warn on navigation, failed saves retain the warning and success clears it", async () => {
+  const browser = await page({
+    replies: [
+      { profile },
+      { status: 503, body: { error: "Try again." } },
+      { ok: true },
+      { ok: true },
+    ],
+  });
+  assert.equal(browser.wouldWarnOnLeave(), false);
+  browser.get("name").value = "Changed fictional name";
+  browser.get("profile-form").listeners.input();
+  assert.equal(browser.wouldWarnOnLeave(), true);
+  await browser.submit();
+  assert.equal(browser.wouldWarnOnLeave(), true);
+  await browser.submit();
+  assert.equal(browser.wouldWarnOnLeave(), false);
+  browser.get("add-contact").listeners.click();
+  assert.equal(browser.wouldWarnOnLeave(), true);
+  browser.get("confirm-delete").checked = true;
+  await browser.get("delete-tag").listeners.click();
+  assert.equal(browser.wouldWarnOnLeave(), false);
+});
+
+test("link actions provide adjacent feedback without replacing form status", async () => {
+  for (const clipboardError of [undefined, new Error("Permission denied")]) {
+    const browser = await page({ clipboardError });
+    const original = browser.get("form-status").textContent;
+    await browser.get("copy-link").listeners.click();
+    assert.match(
+      browser.get("access-status").textContent,
+      clipboardError ? /Clipboard access failed/ : /Private edit link copied/,
+    );
+    assert.equal(browser.get("form-status").textContent, original);
+    if (clipboardError) assert.equal(browser.get("edit-link").selected, true);
+    browser.get("download-link").listeners.click();
+    assert.match(
+      browser.get("access-status").textContent,
+      /download requested/,
+    );
+    assert.equal(browser.get("form-status").textContent, original);
+    assert.equal(browser.wouldWarnOnLeave(), false);
+  }
+});
 
 test("creation submits only consented profile fields and retains the returned edit secret in the fragment", async () => {
   const browser = await page({

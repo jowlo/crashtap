@@ -12,6 +12,16 @@ let riderUrl;
 let operation;
 let key = "";
 let keyError;
+for (const [button, target] of [
+  ["jump-nfc-setup", "nfc-setup"],
+  ["jump-emergency-qr", "emergency-qr-section"],
+]) {
+  document.getElementById(button).addEventListener("click", () => {
+    const section = document.getElementById(target);
+    section.scrollIntoView({ block: "start" });
+    section.focus({ preventScroll: true });
+  });
+}
 try {
   if (
     tagUrl.dataset?.encrypted === "true" ||
@@ -92,6 +102,8 @@ async function initializeWriter() {
     );
   }
   document.getElementById("emergency-qr-section").hidden = false;
+  document.getElementById("jump-nfc-setup").disabled = false;
+  document.getElementById("jump-emergency-qr").disabled = false;
   const emergencyQr = document.getElementById("emergency-qr");
   const emergencyQrStatus = document.getElementById("emergency-qr-status");
   const pngDownload = document.getElementById("download-emergency-qr-png");

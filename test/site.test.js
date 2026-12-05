@@ -43,6 +43,29 @@ const fakeProfile = {
   ],
 };
 
+function contrastRatio(foreground, background) {
+  const luminance = (color) =>
+    color
+      .match(/[\d.]+/g)
+      .slice(0, 3)
+      .map(Number)
+      .map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045
+          ? value / 12.92
+          : ((value + 0.055) / 1.055) ** 2.4;
+      })
+      .reduce(
+        (sum, channel, index) =>
+          sum + channel * [0.2126, 0.7152, 0.0722][index],
+        0,
+      );
+  const values = [luminance(foreground), luminance(background)].sort(
+    (a, b) => b - a,
+  );
+  return (values[0] + 0.05) / (values[1] + 0.05);
+}
+
 test("emergency services heading appears inside contacts, before phone numbers", () => {
   const html = emergencyPage(fakeProfile, "example");
   const notice =
@@ -1139,6 +1162,57 @@ test(
       const newToken = editUrl.pathname.split("/").at(-1);
       const newRead = await signup.locator("#public-link").getAttribute("href");
       assert.equal(newRead, `/r/${newToken}#${signupKey}`);
+      await signup.setViewportSize({ width: 390, height: 844 });
+      await signup
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"], {
+          origin: base,
+        });
+      await signup.bringToFront();
+      await signup.locator("#copy-link").click();
+      await signup.waitForFunction(() =>
+        document.getElementById("access-status").textContent.includes("copied"),
+      );
+      const feedback = await signup.locator("#access-status").boundingBox();
+      assert.ok(feedback.y >= 0 && feedback.y + feedback.height <= 844);
+      assert.equal(
+        await signup.locator("#form-status").innerText(),
+        statusBeforeBackup,
+      );
+      for (const colorScheme of ["light", "dark"]) {
+        await signup.emulateMedia({ colorScheme });
+        const colors = await signup.locator("#name").evaluate((element) => {
+          const style = getComputedStyle(element);
+          return [style.borderTopColor, style.backgroundColor];
+        });
+        assert.ok(
+          contrastRatio(...colors) >= 3,
+          `${colorScheme} input border contrast`,
+        );
+      }
+      await signup.locator("#name").fill("Unsaved fictional draft");
+      const leaving = signup.waitForEvent("dialog");
+      const attemptedNavigation = signup
+        .locator("#public-link")
+        .click({ noWaitAfter: true });
+      const leaveDialog = await leaving;
+      assert.equal(leaveDialog.type(), "beforeunload");
+      await leaveDialog.dismiss();
+      await attemptedNavigation;
+      assert.equal(new URL(signup.url()).pathname, editUrl.pathname);
+      assert.equal(
+        await signup.locator("#name").inputValue(),
+        "Unsaved fictional draft",
+      );
+      await signup.locator("#name").fill("Browser-only fictional signup");
+      await signup.locator("#save-profile").click();
+      await signup.waitForFunction(() =>
+        document
+          .getElementById("form-status")
+          .textContent.includes("Encrypted changes saved"),
+      );
+      await signup.locator("#public-link").click();
+      await signup.waitForURL(`${base}${newRead}`);
       const newData = await fetch(`${base}/r/${newToken}/data`);
       const envelope = (await newData.json()).profile;
       assert.ok(
@@ -1160,6 +1234,14 @@ test(
       assert.ok(noJsText.includes("browser settings"));
       assert.ok(noJsText.includes("complete link"));
       assert.ok(noJsText.includes("emergency services"));
+      assert.ok(
+        await noJsPage
+          .locator("#no-js-error")
+          .evaluate(
+            (element) =>
+              Number.parseFloat(getComputedStyle(element).paddingTop) > 0,
+          ),
+      );
       assert.equal(await noJsPage.locator("#read-status").isVisible(), false);
       assert.equal(await noJsPage.locator(".info-card").count(), 0);
       await noJsPage.goto(fullEditLink);
@@ -1184,6 +1266,56 @@ test(
       assert.equal(
         await browserReader.locator("#rider-link").getAttribute("href"),
         `${base}${newRead}`,
+      );
+      const completeWriterUrl = browserReader.url();
+      await browserReader.evaluate(() => {
+        window.writerNavigationMarker = true;
+      });
+      for (const colorScheme of ["light", "dark"]) {
+        await browserReader.emulateMedia({ colorScheme });
+        const colors = await browserReader
+          .locator(".writer-card .eyebrow")
+          .first()
+          .evaluate((element) => [
+            getComputedStyle(element).color,
+            getComputedStyle(element.closest(".writer-card")).backgroundColor,
+          ]);
+        assert.ok(
+          contrastRatio(...colors) >= 4.5,
+          `${colorScheme} writer text contrast`,
+        );
+        for (const [button, target] of [
+          ["jump-emergency-qr", "emergency-qr-section"],
+          ["jump-nfc-setup", "nfc-setup"],
+        ]) {
+          await browserReader.locator(`#${button}`).focus();
+          await browserReader.locator(`#${button}`).press("Enter");
+          assert.equal(browserReader.url(), completeWriterUrl);
+          assert.equal(
+            await browserReader.evaluate(() => window.writerNavigationMarker),
+            true,
+          );
+          assert.equal(
+            await browserReader.evaluate(() => document.activeElement.id),
+            target,
+          );
+          assert.equal(
+            await browserReader.locator("#emergency-qr-section").isVisible(),
+            true,
+          );
+          assert.equal(
+            await browserReader.locator("#rider-link").getAttribute("href"),
+            `${base}${newRead}`,
+          );
+        }
+      }
+      await browserReader.evaluate((key) => {
+        window.location.hash = key;
+      }, generateKey());
+      await browserReader.waitForFunction(() =>
+        document
+          .getElementById("write-status")
+          .textContent.includes("could not be decrypted"),
       );
       await browserReader.goto(`${base}/r/${newToken}`);
       await browserReader.waitForFunction(() =>
