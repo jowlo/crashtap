@@ -55,7 +55,12 @@ optional emergency contacts. Allergies, medications and conditions can each be
 enabled separately. Additional notes support Markdown formatting.
 
 The default-off **Physical traits** switch below blood type lets you share eye
-color, height in centimetres and weight in kilograms. Implants, medical history,
+color, height and weight. Switch between metric (cm/kg) and imperial
+(feet/inches and pounds) when entering measurements. The emergency reader
+defaults to the browser's locale (imperial for US, Liberia and Myanmar;
+metric elsewhere) and lets readers switch units. Displayed conversions are
+rounded; switching units alone preserves the stored metric values.
+Implants, medical history,
 insurance-provider name and care/religious preferences each have their own switch
 after chronic illnesses. Additional notes are the final editable section.
 Only enabled, filled optional fields are published; disabling a switch removes

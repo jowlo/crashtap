@@ -1,5 +1,6 @@
 import { decryptProfile, readKey } from "./crypto.js";
 import { emergencyPage } from "../../lib/render.js";
+import { initializeUnits } from "./display-units.js";
 
 async function initialize() {
   const status = document.getElementById("read-status");
@@ -30,6 +31,7 @@ async function initialize() {
     const writer = main.querySelector(".tag-tools a");
     writer.href = `/w/${token}#${key}`;
     document.querySelector("main").replaceWith(main);
+    initializeUnits(main);
   } catch (error) {
     status.textContent = `Emergency information could not be opened: ${error.message} In an emergency, call local emergency services first.`;
   }

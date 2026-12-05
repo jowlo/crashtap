@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import { emergencyPage, landingPage, managementPage } from "../lib/render.js";
 import worker from "../src/worker.js";
 import * as profileCrypto from "../src/browser/crypto.js";
+import * as units from "../lib/units.js";
 const testKey = profileCrypto.generateKey();
 
 const source = await readFile(
@@ -229,6 +230,9 @@ async function page({
       focus() {
         this.focused = true;
       },
+      checkValidity() {
+        return true;
+      },
       click() {
         downloads.push({ name: this.download, blob: blobs.get(this.href) });
       },
@@ -244,6 +248,7 @@ async function page({
   const path = mode === "create" ? `/c/${"i".repeat(43)}` : `/m/${token}`;
   await runInNewContext(source, {
     CrashTapCrypto: { ...profileCrypto, generateKey: () => testKey },
+    CrashTapUnits: units,
     document: {
       getElementById: (id) => elements.get(id),
       createElement: element,
@@ -559,6 +564,89 @@ test("physical traits restore as one group without disabling independent medical
   });
 });
 
+test("unit defaults and display rounding handle locales and feet/inches carry", () => {
+  for (const locale of ["en-US", "es-US", "my-MM", "en-LR"])
+    assert.equal(units.localeUnits(locale), "imperial");
+  for (const locale of ["de-DE", "en-GB", "en-CA", "fr", undefined])
+    assert.equal(units.localeUnits(locale), "metric");
+  assert.equal(units.formatHeight(182.8, "imperial"), "6 ft 0 in");
+  assert.equal(units.formatHeight(175.54, "metric"), "175.5 cm");
+  assert.equal(units.formatWeight(70.25, "metric"), "70.3 kg");
+  assert.equal(units.formatWeight(70.25, "imperial"), "155 lb");
+});
+
+test("switching units preserves exact measurements while imperial edits convert to metric", async () => {
+  const measured = { ...profile, heightCm: 175.54, weightKg: 70.256 };
+  const browser = await page({
+    replies: [{ profile: measured }, { ok: true }, { ok: true }, { ok: true }],
+  });
+  const switchUnits = (value) => {
+    browser.get("measurement-units").value = value;
+    browser.get("measurement-units").listeners.change();
+  };
+  for (let count = 0; count < 3; count++) {
+    switchUnits("imperial");
+    assert.equal(browser.get("heightFeet").value, "5");
+    assert.equal(browser.get("heightInches").value, "9");
+    assert.equal(browser.get("weightPounds").value, "154.9");
+    assert.equal(browser.get("heightCm").disabled, true);
+    assert.equal(browser.get("heightFeet").disabled, false);
+    switchUnits("metric");
+  }
+  await browser.submit();
+  assert.deepEqual(browser.calls[1].plaintext.profile, measured);
+  switchUnits("imperial");
+  browser.get("weightPounds").value = "180";
+  await browser.submit();
+  assert.deepEqual(browser.calls[2].plaintext.profile, {
+    ...measured,
+    weightKg: 180 * units.KG_PER_POUND,
+  });
+  browser.get("heightFeet").value = "6";
+  browser.get("heightInches").value = "";
+  browser.get("weightPounds").value = "";
+  await browser.submit();
+  const { weightKg, ...withoutWeight } = measured;
+  assert.deepEqual(browser.calls[3].plaintext.profile, {
+    ...withoutWeight,
+    heightCm: 182.88,
+  });
+});
+
+test("imperial drafts respect the physical-traits switch and reject out-of-range converted values", async () => {
+  const browser = await page({
+    replies: [
+      { profile: { ...profile, heightCm: 175 } },
+      { ok: true },
+      { ok: true },
+    ],
+  });
+  browser.get("measurement-units").value = "imperial";
+  browser.get("measurement-units").listeners.change();
+  browser.get("heightFeet").value = "";
+  browser.get("heightInches").value = "10";
+  browser.get("weightPounds").value = "100";
+  browser.get("physical-traits-enabled").checked = false;
+  browser.get("physical-traits-enabled").listeners.change();
+  assert.equal(browser.get("measurement-units").disabled, true);
+  assert.equal(browser.get("heightInches").disabled, true);
+  await browser.submit();
+  assert.deepEqual(browser.calls[1].plaintext.profile, profile);
+  browser.get("physical-traits-enabled").checked = true;
+  browser.get("physical-traits-enabled").listeners.change();
+  await browser.submit();
+  assert.deepEqual(browser.calls[2].plaintext.profile, {
+    ...profile,
+    heightCm: 25.4,
+    weightKg: 100 * units.KG_PER_POUND,
+  });
+  browser.get("heightFeet").value = "9";
+  browser.get("heightInches").value = "11";
+  await browser.submit();
+  assert.equal(browser.calls.length, 3);
+  assert.match(browser.get("form-status").textContent, /Error: Height/);
+});
+
 test("each additional medical switch removes only its own field and preserves its draft", async () => {
   const details = {
     eyeColor: "Brown",
@@ -663,8 +751,8 @@ test("additional details render safely while ICE contacts still precede medical 
     },
     token,
   );
-  assert.ok(html.includes("<dd>175.5 cm</dd>"));
-  assert.ok(html.includes("<dd>70.25 kg</dd>"));
+  assert.ok(html.includes('data-cm="175.5">175.5 cm</dd>'));
+  assert.ok(html.includes('data-kg="70.25">70.3 kg</dd>'));
   assert.ok(html.includes("&lt;img src=x&gt;"));
   assert.ok(html.includes("Pacemaker &lt;script&gt;"));
   assert.ok(html.includes("Provider &lt;img&gt;"));
@@ -674,7 +762,11 @@ test("additional details render safely while ICE contacts still precede medical 
     html.indexOf("<h2>Emergency contacts</h2>") <
       html.indexOf("<h2>Implants</h2>"),
   );
-  assert.doesNotMatch(html, /<(?:script|img)\b/);
+  assert.doesNotMatch(html, /<img\b/);
+  assert.match(
+    html,
+    /<script src="\/assets\/display-units.js" defer><\/script>/,
+  );
   const legacy = emergencyPage(profile, token);
   for (const title of [
     "Implants",

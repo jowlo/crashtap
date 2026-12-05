@@ -162,7 +162,10 @@ async function route(request, env) {
           encrypted ? encryptedEmergencyPage() : emergencyPage(profile, token),
           {
             cache: encrypted ? "no-store" : "private, max-age=600",
-            scripts: encrypted,
+            scripts:
+              encrypted ||
+              profile.heightCm !== undefined ||
+              profile.weightKg !== undefined,
           },
         )
       : response(

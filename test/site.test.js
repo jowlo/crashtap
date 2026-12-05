@@ -308,7 +308,12 @@ test(
     let browser;
     try {
       const rider = newRider(fakeProfile);
-      const second = newRider({ ...fakeProfile, name: "Second Example" });
+      const second = newRider({
+        ...fakeProfile,
+        name: "Second Example",
+        heightCm: 182.88,
+        weightKg: 90.718474,
+      });
       const riders = [
         rider,
         second,
@@ -418,7 +423,7 @@ test(
       assert.ok(!secondHtml.includes("&lt;img"));
       const linkKey = generateKey();
       browser = await chromium.launch({ args: ["--no-sandbox"] });
-      const reader = await browser.newPage();
+      const reader = await browser.newPage({ locale: "de-DE" });
       async function readHtml(token) {
         await reader.goto("about:blank");
         await reader.goto(`${base}/r/${token}#${linkKey}`);
@@ -611,7 +616,124 @@ test(
       assert.ok(updatedHtml.includes(updated.name));
       assert.ok(updatedHtml.includes("<h2>Additional notes</h2>"));
       assert.ok(updatedHtml.includes("<strong>Call</strong>"));
-      assert.ok(updatedHtml.includes("<dd>175.5 cm</dd>"));
+      assert.equal(
+        await reader.locator("#profile-height").textContent(),
+        "175.5 cm",
+      );
+      assert.equal(
+        await reader.locator("#profile-weight").textContent(),
+        "70.3 kg",
+      );
+      assert.equal(
+        await reader.locator("#display-units").inputValue(),
+        "metric",
+      );
+      await reader.locator("#display-units").selectOption("imperial");
+      assert.equal(
+        await reader.locator("#profile-height").textContent(),
+        "5 ft 9 in",
+      );
+      assert.equal(
+        await reader.locator("#profile-weight").textContent(),
+        "155 lb",
+      );
+      const usReader = await browser.newPage({
+        locale: "en-US",
+        viewport: { width: 375, height: 812 },
+      });
+      for (const route of [
+        `/r/${tag.tagToken}#${linkKey}`,
+        `/r/${second.token}`,
+      ]) {
+        await usReader.goto(`${base}${route}`);
+        await usReader.waitForFunction(
+          () => document.getElementById("display-units")?.value === "imperial",
+        );
+        assert.match(
+          await usReader.locator("#profile-height").textContent(),
+          /ft \d+ in$/,
+        );
+        await usReader.locator("#display-units").selectOption("metric");
+        assert.match(
+          await usReader.locator("#profile-weight").textContent(),
+          /kg$/,
+        );
+        assert.equal(
+          await usReader.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+          ),
+          true,
+        );
+      }
+      const unitEditor = await browser.newPage({
+        viewport: { width: 375, height: 812 },
+      });
+      await unitEditor.goto(
+        `${base}/m/${tag.tagToken}?k=${tag.editToken}#${linkKey}`,
+      );
+      await unitEditor.waitForFunction(
+        () => !document.getElementById("profile-fields").disabled,
+      );
+      await unitEditor.locator("#measurement-units").selectOption("imperial");
+      assert.equal(await unitEditor.locator("#heightFeet").inputValue(), "5");
+      assert.equal(await unitEditor.locator("#heightInches").inputValue(), "9");
+      assert.equal(
+        await unitEditor.locator("#weightPounds").inputValue(),
+        "154.9",
+      );
+      assert.equal(await unitEditor.locator("#heightCm").isDisabled(), true);
+      assert.equal(
+        await unitEditor.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+        true,
+      );
+      await unitEditor.locator("#heightInches").fill("12");
+      await unitEditor.locator("#measurement-units").selectOption("metric");
+      assert.equal(
+        await unitEditor.locator("#measurement-units").inputValue(),
+        "imperial",
+      );
+      await unitEditor.locator("#heightInches").fill("9");
+      await unitEditor.locator("#measurement-units").selectOption("metric");
+      await unitEditor.locator("#measurement-units").selectOption("imperial");
+      await unitEditor.locator("#save-profile").click();
+      await unitEditor.waitForFunction(() =>
+        document
+          .getElementById("form-status")
+          .textContent.includes("Encrypted changes saved"),
+      );
+      await unitEditor.locator("#heightFeet").fill("6");
+      await unitEditor.locator("#heightInches").fill("0");
+      await unitEditor.locator("#weightPounds").fill("200");
+      await unitEditor.locator("#save-profile").click();
+      await unitEditor.waitForFunction(
+        () => !document.getElementById("profile-fields").disabled,
+      );
+      assert.deepEqual(
+        await profileData(
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "GET",
+            undefined,
+            tag.editToken,
+          ),
+        ),
+        { ...updated, heightCm: 182.88, weightKg: 90.718474 },
+      );
+      assert.equal(
+        (
+          await request(
+            `/m/${tag.tagToken}/data`,
+            "PUT",
+            { profile: updated },
+            tag.editToken,
+          )
+        ).status,
+        200,
+      );
+      await unitEditor.close();
+      await usReader.close();
       assert.ok(updatedHtml.includes("<h2>Implants</h2>"));
       assert.ok(updatedHtml.includes("<strong>Previous surgery</strong>"));
       assert.ok(updatedHtml.includes("Example health fund"));
@@ -1153,6 +1275,16 @@ test(
         javaScriptEnabled: false,
       });
       const noJsPage = await noJsContext.newPage();
+      await noJsPage.goto(`${base}/r/${second.token}`);
+      assert.equal(
+        await noJsPage.locator("#profile-height").textContent(),
+        "182.9 cm",
+      );
+      assert.equal(
+        await noJsPage.locator("#profile-weight").textContent(),
+        "90.7 kg",
+      );
+      assert.equal(await noJsPage.locator("#display-units").isVisible(), false);
       await noJsPage.goto(`${base}${newRead}`);
       assert.equal(await noJsPage.locator("#no-js-error").isVisible(), true);
       const noJsText = await noJsPage.locator("#no-js-error").textContent();
