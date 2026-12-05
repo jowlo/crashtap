@@ -575,13 +575,34 @@ test("unit defaults and display rounding handle locales and feet/inches carry", 
   assert.equal(units.formatWeight(70.25, "imperial"), "155 lb");
 });
 
+test("unit switches sit in compact footers after measurements in the reader and editor", () => {
+  const reader = emergencyPage({ ...profile, heightCm: 175 }, token);
+  assert.match(
+    reader,
+    /<\/dl><\/div><div class="card-footer unit-footer" hidden><label class="field-toggle unit-toggle"><span>Metric<\/span><input id="display-units" type="checkbox" role="switch" aria-label="Use imperial height and weight units"><span>Imperial<\/span><\/label><\/div><\/section>/,
+  );
+  assert.ok(!emergencyPage(profile, token).includes('id="display-units"'));
+  for (const mode of ["create", "manage"]) {
+    const editor = managementPage(mode);
+    assert.ok(
+      editor.indexOf('id="measurement-units"') >
+        editor.indexOf('id="weightPounds"'),
+    );
+    assert.match(
+      editor,
+      /<div class="card-footer unit-footer"><label class="field-toggle unit-toggle"><span>Metric<\/span><input id="measurement-units" type="checkbox" role="switch" aria-label="Use imperial height and weight units" disabled>/,
+    );
+    assert.doesNotMatch(editor, /<select id="measurement-units"/);
+  }
+});
+
 test("switching units preserves exact measurements while imperial edits convert to metric", async () => {
   const measured = { ...profile, heightCm: 175.54, weightKg: 70.256 };
   const browser = await page({
     replies: [{ profile: measured }, { ok: true }, { ok: true }, { ok: true }],
   });
   const switchUnits = (value) => {
-    browser.get("measurement-units").value = value;
+    browser.get("measurement-units").checked = value === "imperial";
     browser.get("measurement-units").listeners.change();
   };
   for (let count = 0; count < 3; count++) {
@@ -621,7 +642,7 @@ test("imperial drafts respect the physical-traits switch and reject out-of-range
       { ok: true },
     ],
   });
-  browser.get("measurement-units").value = "imperial";
+  browser.get("measurement-units").checked = true;
   browser.get("measurement-units").listeners.change();
   browser.get("heightFeet").value = "";
   browser.get("heightInches").value = "10";
@@ -765,7 +786,7 @@ test("additional details render safely while ICE contacts still precede medical 
   assert.doesNotMatch(html, /<img\b/);
   assert.match(
     html,
-    /<script src="\/assets\/display-units.js" defer><\/script>/,
+    /<script src="\/assets\/display-units.js\?v=unit-toggle-v2" defer><\/script>/,
   );
   const legacy = emergencyPage(profile, token);
   for (const title of [

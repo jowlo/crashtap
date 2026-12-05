@@ -624,11 +624,9 @@ test(
         await reader.locator("#profile-weight").textContent(),
         "70.3 kg",
       );
-      assert.equal(
-        await reader.locator("#display-units").inputValue(),
-        "metric",
-      );
-      await reader.locator("#display-units").selectOption("imperial");
+      assert.equal(await reader.locator("#display-units").isChecked(), false);
+      await reader.locator("#display-units").focus();
+      await reader.locator("#display-units").press("Space");
       assert.equal(
         await reader.locator("#profile-height").textContent(),
         "5 ft 9 in",
@@ -647,13 +645,35 @@ test(
       ]) {
         await usReader.goto(`${base}${route}`);
         await usReader.waitForFunction(
-          () => document.getElementById("display-units")?.value === "imperial",
+          () => document.getElementById("display-units")?.checked,
         );
         assert.match(
           await usReader.locator("#profile-height").textContent(),
           /ft \d+ in$/,
         );
-        await usReader.locator("#display-units").selectOption("metric");
+        const footer = usReader.locator(".info-card > .unit-footer");
+        assert.equal(await footer.count(), 1);
+        assert.equal(
+          await footer.evaluate(
+            (element) => element.previousElementSibling.className,
+          ),
+          "card-body",
+        );
+        assert.equal(
+          await footer.locator(".unit-toggle").evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return (
+              box.width < 220 &&
+              box.height >= 44 &&
+              Number.parseFloat(getComputedStyle(element).fontSize) <
+                Number.parseFloat(
+                  getComputedStyle(document.documentElement).fontSize,
+                )
+            );
+          }),
+          true,
+        );
+        await usReader.locator("#display-units").uncheck();
         assert.match(
           await usReader.locator("#profile-weight").textContent(),
           /kg$/,
@@ -674,7 +694,21 @@ test(
       await unitEditor.waitForFunction(
         () => !document.getElementById("profile-fields").disabled,
       );
-      await unitEditor.locator("#measurement-units").selectOption("imperial");
+      const editorFooter = unitEditor.locator(
+        "#physical-traits > .unit-footer",
+      );
+      assert.equal(await editorFooter.count(), 1);
+      assert.equal(
+        await editorFooter.evaluate(
+          (element) => element.previousElementSibling.id,
+        ),
+        "imperial-measurements",
+      );
+      await unitEditor
+        .getByRole("switch", {
+          name: "Use imperial height and weight units",
+        })
+        .check();
       assert.equal(await unitEditor.locator("#heightFeet").inputValue(), "5");
       assert.equal(await unitEditor.locator("#heightInches").inputValue(), "9");
       assert.equal(
@@ -689,14 +723,15 @@ test(
         true,
       );
       await unitEditor.locator("#heightInches").fill("12");
-      await unitEditor.locator("#measurement-units").selectOption("metric");
+      await unitEditor.locator("#measurement-units").focus();
+      await unitEditor.locator("#measurement-units").press("Space");
       assert.equal(
-        await unitEditor.locator("#measurement-units").inputValue(),
-        "imperial",
+        await unitEditor.locator("#measurement-units").isChecked(),
+        true,
       );
       await unitEditor.locator("#heightInches").fill("9");
-      await unitEditor.locator("#measurement-units").selectOption("metric");
-      await unitEditor.locator("#measurement-units").selectOption("imperial");
+      await unitEditor.locator("#measurement-units").uncheck();
+      await unitEditor.locator("#measurement-units").check();
       await unitEditor.locator("#save-profile").click();
       await unitEditor.waitForFunction(() =>
         document

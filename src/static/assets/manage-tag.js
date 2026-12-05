@@ -35,7 +35,7 @@ let loaded = creating;
 let deleted = false;
 let measurementUnits = "metric";
 let measurementCache = {};
-input("measurement-units").value = measurementUnits;
+input("measurement-units").checked = false;
 
 function measurementInputs(name) {
   return (
@@ -106,12 +106,12 @@ input("measurement-units").addEventListener("change", () => {
     .flatMap(measurementInputs)
     .find((control) => !control.checkValidity());
   if (invalid) {
-    input("measurement-units").value = measurementUnits;
+    input("measurement-units").checked = measurementUnits === "imperial";
     invalid.reportValidity();
     return;
   }
   const measurements = readMeasurements();
-  measurementUnits = input("measurement-units").value;
+  measurementUnits = input("measurement-units").checked ? "imperial" : "metric";
   showMeasurements(measurements);
   controls();
 });
