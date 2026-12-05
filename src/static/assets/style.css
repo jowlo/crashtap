@@ -326,6 +326,25 @@ section:first-of-type {
 .card-body {
   padding: 1rem 1.1rem;
 }
+.height-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.card-footer {
+  padding: 0.15rem 1.1rem;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.unit-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+.unit-footer .unit-toggle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
 .markdown-notes > :first-child {
   margin-top: 0;
 }

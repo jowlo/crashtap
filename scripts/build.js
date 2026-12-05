@@ -48,6 +48,32 @@ try {
     },
   });
   await build({
+    entryPoints: [new URL("../lib/units.js", import.meta.url).pathname],
+    outfile: new URL("assets/profile-units.js", output).pathname,
+    bundle: true,
+    format: "iife",
+    globalName: "CrashTapUnits",
+    platform: "browser",
+    target: "es2020",
+    minify: true,
+    banner: {
+      js: "/*! CrashTap original code: SPDX-License-Identifier: GPL-3.0-only; https://www.gnu.org/licenses/gpl-3.0.html */",
+    },
+  });
+  await build({
+    entryPoints: [
+      new URL("../src/browser/display-units.js", import.meta.url).pathname,
+    ],
+    outfile: new URL("assets/display-units.js", output).pathname,
+    bundle: true,
+    platform: "browser",
+    target: "es2020",
+    minify: true,
+    banner: {
+      js: "/*! CrashTap original code: SPDX-License-Identifier: GPL-3.0-only; https://www.gnu.org/licenses/gpl-3.0.html */",
+    },
+  });
+  await build({
     entryPoints: [
       new URL("../src/browser/read-profile.js", import.meta.url).pathname,
     ],

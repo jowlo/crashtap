@@ -33,6 +33,88 @@ try {
 let busy = false;
 let loaded = creating;
 let deleted = false;
+let measurementUnits = "metric";
+let measurementCache = {};
+input("measurement-units").checked = false;
+
+function measurementInputs(name) {
+  return (
+    measurementUnits === "metric"
+      ? [name]
+      : name === "heightCm"
+        ? ["heightFeet", "heightInches"]
+        : ["weightPounds"]
+  ).map(input);
+}
+
+function readMeasurements() {
+  return Object.fromEntries(
+    ["heightCm", "weightKg"].flatMap((name) => {
+      const values = measurementInputs(name).map((control) => control.value);
+      if (values.every((value) => value === "")) return [];
+      const cached = measurementCache[name];
+      // Rounded display values must not overwrite an unchanged measurement.
+      if (cached && values.join(":") === cached.draft)
+        return [[name, cached.value]];
+      const value =
+        measurementUnits === "metric"
+          ? Number(values[0])
+          : name === "heightCm"
+            ? (Number(values[0]) * 12 + Number(values[1])) *
+              CrashTapUnits.CM_PER_INCH
+            : Number(values[0]) * CrashTapUnits.KG_PER_POUND;
+      return [[name, value]];
+    }),
+  );
+}
+
+function showMeasurements(measurements) {
+  const { heightCm, weightKg } = measurements;
+  if (measurementUnits === "metric") {
+    input("heightCm").value =
+      heightCm === undefined ? "" : String(CrashTapUnits.rounded(heightCm));
+    input("weightKg").value =
+      weightKg === undefined ? "" : String(CrashTapUnits.rounded(weightKg));
+  } else {
+    const height =
+      heightCm === undefined
+        ? undefined
+        : CrashTapUnits.feetAndInches(heightCm);
+    input("heightFeet").value = height ? String(height.feet) : "";
+    input("heightInches").value = height ? String(height.inches) : "";
+    input("weightPounds").value =
+      weightKg === undefined
+        ? ""
+        : String(CrashTapUnits.rounded(weightKg / CrashTapUnits.KG_PER_POUND));
+  }
+  measurementCache = Object.fromEntries(
+    Object.entries(measurements).map(([name, value]) => [
+      name,
+      {
+        value,
+        draft: measurementInputs(name)
+          .map((control) => control.value)
+          .join(":"),
+      },
+    ]),
+  );
+}
+
+input("measurement-units").addEventListener("change", () => {
+  if (busy || !loaded || deleted || fields.disabled) return;
+  const invalid = ["heightCm", "weightKg"]
+    .flatMap(measurementInputs)
+    .find((control) => !control.checkValidity());
+  if (invalid) {
+    input("measurement-units").checked = measurementUnits === "imperial";
+    invalid.reportValidity();
+    return;
+  }
+  const measurements = readMeasurements();
+  measurementUnits = input("measurement-units").checked ? "imperial" : "metric";
+  showMeasurements(measurements);
+  controls();
+});
 
 function message(text) {
   status.textContent = text;
@@ -59,6 +141,20 @@ function controls() {
   for (const name of physicalFields) {
     input(name).disabled = fields.disabled || !physicalEnabled.checked;
     input(name).required = false;
+  }
+  input("measurement-units").disabled =
+    fields.disabled || !physicalEnabled.checked;
+  for (const units of ["metric", "imperial"]) {
+    input(`${units}-measurements`).hidden = units !== measurementUnits;
+    const names =
+      units === "metric"
+        ? ["heightCm", "weightKg"]
+        : ["heightFeet", "heightInches", "weightPounds"];
+    for (const name of names)
+      input(name).disabled =
+        fields.disabled ||
+        !physicalEnabled.checked ||
+        units !== measurementUnits;
   }
   if (!creating) {
     document.getElementById("confirm-delete").disabled =
@@ -261,18 +357,11 @@ function readProfile() {
           name === "implants" ? lines(name) : input(name).value.trim(),
         ]),
     ),
-    ...(input("physical-traits-enabled").checked
-      ? Object.fromEntries(
-          physicalFields
-            .filter((name) => input(name).value.trim() !== "")
-            .map((name) => [
-              name,
-              name === "heightCm" || name === "weightKg"
-                ? Number(input(name).value)
-                : input(name).value.trim(),
-            ]),
-        )
+    ...(input("physical-traits-enabled").checked &&
+    input("eyeColor").value.trim()
+      ? { eyeColor: input("eyeColor").value.trim() }
       : {}),
+    ...(input("physical-traits-enabled").checked ? readMeasurements() : {}),
     contacts: contacts.map(({ inputs }) =>
       Object.fromEntries(
         Object.entries(inputs).map(([name, control]) => [
