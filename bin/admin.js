@@ -13,9 +13,9 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const HELP = `CrashTap D1 administration (local by default; --remote changes production)
 
   npm run admin -- migrate [--remote]
-  npm run users -- add [--days 7] [--base-url URL] [--remote]
-  npm run admin -- invite [--days 7] [--base-url URL] [--remote]
-  npm run users -- add --durable [--base-url URL] [--remote]
+  npm run users -- add [--max-profiles X] [--days 7 | --no-expiry] [--base-url URL] [--remote]
+  npm run admin -- invite [--max-profiles X] [--days 7 | --no-expiry] [--base-url URL] [--remote]
+  npm run users -- add --durable [--max-profiles X] [--base-url URL] [--remote]
   npm run admin -- list-invites [--remote]
   npm run admin -- revoke-invite INVITE_ID --yes [--remote]
   npm run admin -- list [--remote]
@@ -29,7 +29,11 @@ CYCLESOS_BASE_URL remains supported for existing installations.
 Invitation/edit-link output contains credentials. Do not share terminal logs.
 edit-link replaces only the editing credential, never the public tag URL.
 import preserves legacy public tokens and skips existing tags without changes.
---durable makes signup reusable with no expiry until revoked; it cannot use --days.
+Invitations default to one profile and seven days. --max-profiles must be a positive safe integer.
+--no-expiry removes the expiry without changing the profile limit.
+--durable defaults to unlimited profiles with no expiry; --max-profiles can cap it.
+Neither --no-expiry nor --durable can use --days.
+Limits count successful creations; deleting a profile does not restore a use.
 list-invites shows non-secret IDs, never signup links. Revocation only stops new signups.
 `;
 
@@ -41,6 +45,8 @@ async function main() {
     options: {
       "base-url": { type: "string" },
       days: { type: "string" },
+      "max-profiles": { type: "string" },
+      "no-expiry": { type: "boolean" },
       durable: { type: "boolean" },
       file: { type: "string" },
       remote: { type: "boolean" },
@@ -56,8 +62,8 @@ async function main() {
   const [command, token] = positionals;
   const allowed = {
     migrate: [],
-    invite: ["days", "durable", "base-url"],
-    add: ["days", "durable", "base-url"],
+    invite: ["days", "durable", "max-profiles", "no-expiry", "base-url"],
+    add: ["days", "durable", "max-profiles", "no-expiry", "base-url"],
     "list-invites": [],
     "revoke-invite": ["yes"],
     list: [],
@@ -149,42 +155,56 @@ async function main() {
     await wrangler(["d1", "migrations", "apply", "DB", "--force"]);
     console.log("Migrations applied.");
   } else if (command === "invite" || command === "add") {
-    if (values.durable && values.days !== undefined)
-      throw new Error("--durable cannot be combined with --days.");
+    if ((values.durable || values["no-expiry"]) && values.days !== undefined)
+      throw new Error(
+        "--durable and --no-expiry cannot be combined with --days.",
+      );
     const days = Number(values.days ?? 7);
     if (!Number.isInteger(days) || days < 1 || days > 365)
       throw new Error("--days must be an integer from 1 to 365.");
+    const maxProfiles =
+      values["max-profiles"] === undefined
+        ? values.durable
+          ? null
+          : 1
+        : Number(values["max-profiles"]);
+    if (
+      maxProfiles !== null &&
+      (!Number.isSafeInteger(maxProfiles) || maxProfiles < 1)
+    )
+      throw new Error("--max-profiles must be a positive safe integer.");
     const invite = randomToken(32);
     const id = await hashSecret(invite);
-    const expires = values.durable
-      ? null
-      : Math.floor(Date.now() / 1000) + days * 86400;
+    const expires =
+      values.durable || values["no-expiry"]
+        ? null
+        : Math.floor(Date.now() / 1000) + days * 86400;
     await write(
-      `INSERT INTO invites (token_hash, expires_at, reusable) VALUES (${literal(id)}, ${expires ?? "NULL"}, ${values.durable ? 1 : 0});`,
+      `INSERT INTO invites (token_hash, expires_at, reusable, max_profiles) VALUES (${literal(id)}, ${expires ?? "NULL"}, ${maxProfiles === 1 ? 0 : 1}, ${maxProfiles ?? "NULL"});`,
     );
     console.log(`Invitation: ${base}/c/${invite}`);
     console.log(`Invitation ID: ${id}`);
     console.log(
-      values.durable
-        ? "Reusable; no expiry until revoked. Anyone with this link can create new profiles. Share only with intended users."
-        : `Single use; expires ${new Date(expires * 1000).toISOString()}. Send privately to the new tag owner.`,
+      `${maxProfiles === null ? "Unlimited profiles" : maxProfiles === 1 ? "Single use" : `Up to ${maxProfiles} profiles`}; ${expires === null ? "no expiry until revoked" : `expires ${new Date(expires * 1000).toISOString()}`}. Share only with intended users.`,
     );
   } else if (command === "list-invites") {
     const invites = await query(
-      "SELECT token_hash, expires_at, consumed_at, reusable, revoked_at FROM invites ORDER BY token_hash",
+      "SELECT token_hash, expires_at, consumed_at, revoked_at, max_profiles, profiles_created FROM invites ORDER BY token_hash",
     );
     const now = Math.floor(Date.now() / 1000);
     for (const invite of invites) {
-      const status =
-        invite.revoked_at !== null
-          ? "revoked"
-          : invite.consumed_at !== null
-            ? "used"
-            : invite.expires_at !== null && invite.expires_at <= now
-              ? "expired"
-              : "active";
+      const limitReached =
+        invite.max_profiles !== null &&
+        invite.profiles_created >= invite.max_profiles;
+      let status =
+        invite.expires_at !== null && invite.expires_at <= now
+          ? "expired"
+          : "active";
+      if (limitReached || invite.consumed_at !== null)
+        status = invite.max_profiles === 1 ? "used" : "exhausted";
+      if (invite.revoked_at !== null) status = "revoked";
       console.log(
-        `${invite.token_hash}\t${invite.reusable ? "durable" : "single-use"}\t${status}\texpires ${invite.expires_at === null ? "never" : new Date(invite.expires_at * 1000).toISOString()}`,
+        `${invite.token_hash}\t${invite.max_profiles === null ? "durable" : invite.max_profiles === 1 ? "single-use" : "limited"}\t${status}\texpires ${invite.expires_at === null ? "never" : new Date(invite.expires_at * 1000).toISOString()}\tprofiles ${invite.profiles_created}/${invite.max_profiles ?? "unlimited"}`,
       );
     }
     console.log(
