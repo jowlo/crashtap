@@ -94,7 +94,7 @@ test("writer separates NFC setup, emergency QR downloads and final testing with 
   assert.equal(disclosures.length, 2);
   assert.ok(html.includes('class="writer-page"'));
   assert.ok(html.includes("/assets/style.css?v=writer-controls-v11"));
-  assert.ok(html.includes("/assets/write-tag.js?v=writer-controls-v11"));
+  assert.ok(html.includes("/assets/write-tag.js?v=writer-navigation-v12"));
   assert.ok(html.includes('aria-label="Copy complete emergency link"'));
   assert.ok(html.includes('id="nfc-title">Write an NFC tag</h2>'));
   assert.ok(
@@ -121,6 +121,9 @@ function writer({
   const elements = new Map();
   for (const id of [
     "write-tag",
+    "jump-nfc-setup",
+    "jump-emergency-qr",
+    "nfc-setup",
     "cancel-write",
     "write-controls",
     "unsupported-browser",
@@ -161,6 +164,12 @@ function writer({
       },
       addEventListener(event, handler) {
         this.listeners[event] = handler;
+      },
+      scrollIntoView() {
+        this.scrolled = true;
+      },
+      focus() {
+        this.focused = true;
       },
     });
   }
@@ -260,6 +269,23 @@ function writer({
     timeout: () => onTimeout(),
   };
 }
+
+test("setup navigation scrolls and focuses sections without changing keyed links", async () => {
+  const hash = `#${profileCrypto.generateKey()}`;
+  const page = writer({ hash, encrypted: true });
+  await page.ready;
+  for (const [button, section] of [
+    ["jump-nfc-setup", "nfc-setup"],
+    ["jump-emergency-qr", "emergency-qr-section"],
+  ]) {
+    assert.equal(page.get(button).disabled, false);
+    await page.click(button);
+    assert.equal(page.get(section).scrolled, true);
+    assert.equal(page.get(section).focused, true);
+    assert.equal(page.get("rider-link").href, `${riderUrl}${hash}`);
+    assert.equal(page.get("emergency-qr-section").hidden, false);
+  }
+});
 
 test("clicking the emergency URL copies its complete key-bearing link and reports clipboard failures", async () => {
   const hash = `#${profileCrypto.generateKey()}`;
